@@ -1,0 +1,24 @@
+{
+  "configurations" : [
+    {
+      "id" : "54F2A2BA-4386-4A44-AD42-04044B9D9F83",
+      "name" : "Test Scheme Action",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "codeCoverage" : false
+  },
+  "testTargets" : [
+    {
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "RevJetSDKTests",
+        "name" : "RevJetSDKTests"
+      }
+    }
+  ],
+  "version" : 1
+}
