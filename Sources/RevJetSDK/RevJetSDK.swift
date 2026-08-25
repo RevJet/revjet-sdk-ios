@@ -9,7 +9,10 @@ import AppTrackingTransparency
 public struct RevJetSDK {
 
   /// The SDK version.
-  public static let version = "2.0.0"
+  public static let version = "2.1.0"
+
+  /// The name the SDK reports to the ad server.
+  package static let name = "RevJetSDK"
 
   /// Controls whether debug messages are printed to the console.
   /// Default is `false` (debug messages are not printed).
@@ -18,8 +21,11 @@ public struct RevJetSDK {
   /// Returns the device's advertising identifier (IDFA).
   ///
   /// - Note: If the user has restricted tracking, this may return a string of zeros.
+  ///   A child-directed app reports no identifier at all.
   static var advertisingIdentifier: String {
-    ASIdentifierManager.shared().advertisingIdentifier.uuidString
+    guard !isCOPPACompliant else { return "" }
+
+    return ASIdentifierManager.shared().advertisingIdentifier.uuidString
   }
 
   /// Indicates whether the app has been authorized to access the advertising identifier.
@@ -27,6 +33,11 @@ public struct RevJetSDK {
   /// - Returns: `true` if tracking authorization has been granted, `false` otherwise.
   static var isIFAAuthorized: Bool {
     ATTrackingManager.trackingAuthorizationStatus == .authorized
+  }
+
+  /// Indicates whether the SDK must refrain from tracking the user.
+  static var isAdTrackingLimited: Bool {
+    isCOPPACompliant || !isIFAAuthorized
   }
 
   /// Returns the bundle identifier of the host application.
@@ -58,7 +69,11 @@ public struct RevJetSDK {
   ///   ```
   public static func setCOPPACompliance(enabled: Bool) {
     isCOPPACompliant = enabled
-    logDebug("COPPA compliance enabled - restricted data collection activated")
+    logDebug(
+      enabled
+        ? "COPPA compliance enabled - restricted data collection activated"
+        : "COPPA compliance disabled"
+    )
   }
 
   /// Enables or disables debug console output.

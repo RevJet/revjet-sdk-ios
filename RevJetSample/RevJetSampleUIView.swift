@@ -88,7 +88,6 @@ class RevJetSampleUIView: UIViewController, RevJetTagViewDelegate {
     horizontalStackView.alignment = .leading
     horizontalStackView.spacing = 10
     horizontalStackView.translatesAutoresizingMaskIntoConstraints = false
-    containerView.addSubview(verticalStackView)
 
     // Logo image view
     let logoImageView = UIImageView()

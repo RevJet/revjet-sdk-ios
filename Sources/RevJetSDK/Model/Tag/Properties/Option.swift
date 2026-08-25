@@ -102,6 +102,36 @@ extension OptionValue: ExpressibleByStringLiteral,
   }
 }
 
+extension OptionValue {
+  /// The value as a plain string, for URL query parameters.
+  var stringValue: String {
+    switch self {
+    case .string(let value):
+      return value
+    case .int(let value):
+      return "\(value)"
+    case .double(let value):
+      return "\(value)"
+    case .bool(let value):
+      return "\(value)"
+    }
+  }
+
+  /// The value as a JavaScript literal.
+  var jsLiteral: String {
+    switch self {
+    case .string(let value):
+      return value.jsStringLiteral
+    case .int(let value):
+      return "\(value)"
+    case .double(let value):
+      return "\(value)"
+    case .bool(let value):
+      return "\(value)"
+    }
+  }
+}
+
 public enum Option {
   case impBannerSize((width: Int, height: Int))
   case autohide(Bool)
@@ -117,34 +147,34 @@ public enum Option {
   case content(String)
   case custom([String: OptionValue])
 
-  var queryItem: [(String, Any)] {
+  var queryItem: [(String, OptionValue)] {
     switch self {
     case .impBannerSize(let size):
-      return [("_imp_banner_size", "'\(size.width)x\(size.height)'")]
+      return [("_imp_banner_size", .string("\(size.width)x\(size.height)"))]
     case .autohide(let bool):
-      return [("autohide", bool)]
+      return [("autohide", .bool(bool))]
     case .autoscale(let bool, let scaleMode):
-      return [("autoscale", bool), ("autoscale_mode", "'\(scaleMode.rawValue)'")]
+      return [("autoscale", .bool(bool)), ("autoscale_mode", .string(scaleMode.rawValue))]
     case .customDomain(let string):
-      return [("custom_domain", "\(string)")]
+      return [("custom_domain", .string(string))]
     case .deliveryMethod(let deliveryMethod):
-      return [("delivery_method", "'\(deliveryMethod.rawValue)'")]
+      return [("delivery_method", .string(deliveryMethod.rawValue))]
     case .responsive(let bool):
-      return [("responsive", bool)]
+      return [("responsive", .bool(bool))]
     case .responsiveHeight(let responsiveDimension):
-      return [("responsive_height", "'\(responsiveDimension.rawValue)'")]
+      return [("responsive_height", .string(responsiveDimension.rawValue))]
     case .responsiveWidth(let responsiveDimension):
-      return [("responsive_width", "'\(responsiveDimension.rawValue)'")]
+      return [("responsive_width", .string(responsiveDimension.rawValue))]
     case .adaptiveSizes(let array):
-      return [("adaptive_sizes", "'\(array.joined(separator: ","))'")]
+      return [("adaptive_sizes", .string(array.joined(separator: ",")))]
     case .inApp(let string):
-      return [("in_app", "\(string)")]
+      return [("in_app", .string(string))]
     case .noSession(let bool):
-      return [("no_session", bool)]
+      return [("no_session", .bool(bool))]
     case .content(let string):
-      return [("content", "\(string)")]
+      return [("content", .string(string))]
     case let .custom(dict):
-      return dict.map({ ($0.key, "\($0.value)") })
+      return dict.map({ ($0.key, $0.value) })
     }
   }
 }

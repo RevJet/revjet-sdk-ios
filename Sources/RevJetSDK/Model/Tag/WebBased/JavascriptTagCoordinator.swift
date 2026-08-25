@@ -14,7 +14,9 @@ package final class JavascriptTagCoordinator: NSObject, WKNavigationDelegate, WK
 
   /// The `Tag` object representing the web-based ad tag.
   /// This object contains the ad's metadata, event handlers, and state.
-  let tagModel: WebBasedTag
+  ///
+  /// - Note: Weak, as the tag owns both this coordinator and the web view holding on to it.
+  weak var tagModel: WebBasedTag?
 
   /// Initializes the coordinator with a `Tag` object.
   /// - Parameter tagModel: The `Tag` object representing the web-based ad tag.
@@ -33,7 +35,7 @@ package final class JavascriptTagCoordinator: NSObject, WKNavigationDelegate, WK
     didStartProvisionalNavigation navigation: WKNavigation!
   ) {
     // Call the `onBeforeLoad` handler if provided
-    tagModel.onBeforeLoad?()
+    tagModel?.onBeforeLoad?()
   }
 
   /// Called when the web view finishes loading content.
@@ -68,8 +70,8 @@ package final class JavascriptTagCoordinator: NSObject, WKNavigationDelegate, WK
 
   private func handleWebViewError(_ error: Error) {
     // Update loading state and notify error handler
-    tagModel.isLoading = false
-    tagModel.onError?(error)
+    tagModel?.isLoading = false
+    tagModel?.onError?(error)
   }
 
   /// Called when the web view needs to decide whether to allow or cancel a navigation action.
@@ -85,13 +87,34 @@ package final class JavascriptTagCoordinator: NSObject, WKNavigationDelegate, WK
     // Handle link-activated navigation (e.g., user clicks)
     if navigationAction.navigationType == .linkActivated, let url = navigationAction.request.url {
       // Call the `onClick` handler with the URL
-      tagModel.onClick?(url)
+      tagModel?.onClick?(url)
       // Cancel the navigation to allow custom handling
+      return decisionHandler(.cancel)
+    }
+
+    // Creative content renders in subframes, only the ad document itself is restricted
+    guard navigationAction.targetFrame?.isMainFrame == true else {
+      return decisionHandler(.allow)
+    }
+
+    // An ad is opened through `onClick`, so nothing else may navigate the document away
+    guard isAdDocumentURL(navigationAction.request.url) else {
+      logDebug(
+        "❌ Refusing to navigate the ad away to \(navigationAction.request.url?.absoluteString ?? "an invalid URL")"
+      )
       return decisionHandler(.cancel)
     }
 
     // Allow all other navigation actions
     return decisionHandler(.allow)
+  }
+
+  /// Whether the URL is the document the SDK loaded, rather than somewhere a creative points to
+  private func isAdDocumentURL(_ url: URL?) -> Bool {
+    guard let baseURL = tagModel?.baseURL, let host = baseURL.host else { return true }
+    guard let url else { return false }
+
+    return url.scheme == baseURL.scheme && url.host == host
   }
 
   // MARK: - WKScriptMessageHandler
@@ -104,8 +127,26 @@ package final class JavascriptTagCoordinator: NSObject, WKNavigationDelegate, WK
     _ userContentController: WKUserContentController,
     didReceive message: WKScriptMessage
   ) {
+    guard isFromAdDocument(message.frameInfo) else {
+      logDebug("❌ Ignoring \(message.name) from a frame that is not the ad document")
+      return
+    }
+
     // Handle the JavaScript message
     handleWebBasedTagEvent(message)
+  }
+
+  /// Whether the message came from the document the SDK loaded
+  ///
+  /// - Note: A subframe inherits the origin of the ad document, so the frame itself is what
+  ///   separates the SDK's own script from creative content running in an iframe.
+  private func isFromAdDocument(_ frameInfo: WKFrameInfo) -> Bool {
+    guard frameInfo.isMainFrame else { return false }
+    guard let baseURL = tagModel?.baseURL, let host = baseURL.host else { return true }
+
+    let origin = frameInfo.securityOrigin
+
+    return origin.protocol == baseURL.scheme && origin.host == host
   }
 
   // MARK: - Event Handling
@@ -123,11 +164,11 @@ package final class JavascriptTagCoordinator: NSObject, WKNavigationDelegate, WK
     switch event {
     case .onLoad:
       // Update the tag's loading state
-      tagModel.isLoaded = true
-      tagModel.isLoading = false
+      tagModel?.isLoaded = true
+      tagModel?.isLoading = false
 
       // Call the `onLoad` handler
-      tagModel.onLoad?()
+      tagModel?.onLoad?()
       logDebug("🟢 onLoad called")
     case .onTrackingEvent:
       // Handle tracking events
@@ -135,47 +176,53 @@ package final class JavascriptTagCoordinator: NSObject, WKNavigationDelegate, WK
         logDebug("❌ Invalid Tracking Event format: \(message.body)")
         return
       }
-      tagModel.onTrackingEvent?(trackingEventJson)
+      tagModel?.onTrackingEvent?(trackingEventJson)
       logDebug("🟢 Tracking Event: \(trackingEventJson)")
     case .onClick:
-      // Handle click events
-      Task.detached {
-        guard let urlString = await message.body as? String,
-          let url = URL(string: urlString)
-        else {
-          await MainActor.run {
-            self.tagModel.onError?(RevJetError.noClickURL)
-          }
-          logDebug("❌ Invalid URL in onClick: \(await message.body)")
-          return
-        }
+      // Handle click events, `message` may only be read here on the main thread
+      guard let tagModel,
+        let urlString = message.body as? String,
+        let url = URL(string: urlString)
+      else {
+        tagModel?.onError?(RevJetError.noClickURL)
+        logDebug("❌ Invalid URL in onClick: \(message.body)")
+        return
+      }
 
+      // Only web links have a redirect to resolve, the rest is for the app to open
+      guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+        tagModel.onClick?(url)
+        logDebug("🟢 onClick: \(url.absoluteString)")
+        return
+      }
+
+      Task {
         do {
           // Fetch the redirect URL
-          if let redirectURL = try await self.tagModel.fetchRedirectURL(from: url) {
+          if let redirectURL = try await tagModel.fetchRedirectURL(from: url) {
             await MainActor.run {
               // Call the `onClick` handler with the redirect URL
-              self.tagModel.onClick?(redirectURL)
+              tagModel.onClick?(redirectURL)
               logDebug("MRAID: onClick: \(redirectURL.absoluteString)")
             }
           }
         } catch {
           await MainActor.run {
             // Handle errors during URL fetching
-            self.tagModel.onError?(RevJetError.noRedirectURL(error))
+            tagModel.onError?(RevJetError.noRedirectURL(error))
           }
         }
       }
     case .close:
       // Handle close events
-      tagModel.isClosedByUser = true
-      tagModel.onClose?()
+      tagModel?.isClosedByUser = true
+      tagModel?.onClose?()
       logDebug("MRAID: close")
     case .logDebug:
       // Handle debug messages
       logDebug("MRAID: \(message.body)")
     case .onResize:
-      guard self.tagModel.updateDynamicHeight else { return }
+      guard let tagModel, tagModel.updateDynamicHeight else { return }
 
       // Handle dynamic height of ad
       let height = message.body as? CGFloat
@@ -184,11 +231,12 @@ package final class JavascriptTagCoordinator: NSObject, WKNavigationDelegate, WK
       logDebug("🟢 Dynamic height: \(String(describing: height))")
     // Handles
     case .onMRAIDInit:
-      // Notify that the ad is ready
-      tagModel.notifyReadyEvent()
-
       // Initialize the ad view with placement type, state, size, and supported properties
-      tagModel.initializeView()
+      tagModel?.initializeView()
+
+      // Notify that the ad is ready, an ad registering late checks `getState()` and must
+      // not find the tag still loading
+      tagModel?.notifyReadyEvent()
     }
   }
 }

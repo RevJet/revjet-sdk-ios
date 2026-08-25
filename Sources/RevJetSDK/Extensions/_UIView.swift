@@ -41,18 +41,12 @@ extension UIView {
       return .zero
     }
 
-    // Calculate base visibility before checking for obstructions
+    // Obstructions shrink the visible rectangle, the percentage follows from its area
+    visibleRect = subtractingObscuringElements(from: visibleRect)
+
     var visibilityPercentage = calculateVisibilityPercentage(
       contentFrame: contentFrame,
       visibleRect: visibleRect
-    )
-
-    // Further refine visibility by checking for overlapping views
-    visibilityPercentage = adjustForObscuringElements(
-      contentFrame: contentFrame,
-      contentFrameInWindow: contentFrameInWindow,
-      currentVisibleRect: &visibleRect,
-      currentVisibility: visibilityPercentage
     )
 
     // Special handling for aspect fit to ensure we only count image area
@@ -192,53 +186,69 @@ extension UIView {
 
   /// Calculates what percentage of the content is visible
   private func calculateVisibilityPercentage(contentFrame: CGRect, visibleRect: CGRect) -> CGFloat {
-    let contentArea = contentFrame.width * contentFrame.height
-    let visibleArea = visibleRect.width * visibleRect.height
     // Calculate percentage of visible area relative to total content area
-    return contentArea > 0 ? (visibleArea / contentArea) * 100 : 0
+    return contentFrame.area > 0 ? (visibleRect.area / contentFrame.area) * 100 : 0
   }
 
-  /// Adjusts visibility for views that might be overlapping this one
-  private func adjustForObscuringElements(
-    contentFrame: CGRect,
-    contentFrameInWindow: CGRect,
-    currentVisibleRect: inout CGRect,
-    currentVisibility: CGFloat
-  ) -> CGFloat {
-    var visibility = currentVisibility
-    let contentArea = contentFrame.width * contentFrame.height
+  /// Removes the parts of the visible rectangle that other views are covering
+  private func subtractingObscuringElements(from visibleRect: CGRect) -> CGRect {
+    var remaining = visibleRect
+    var view: UIView = self
 
-    // Check all sibling views that might be on top of this one
-    for sibling in getObscuringSiblings() {
-      let siblingFrame = sibling.convert(sibling.bounds, to: window)
-      let overlap = currentVisibleRect.intersection(siblingFrame)
+    // Anything drawn on top of the ad, at any level up to the window
+    while let superview = view.superview {
+      let index = superview.subviews.firstIndex(of: view) ?? 0
 
-      guard !overlap.isNull else { continue }
+      for sibling in superview.subviews[(index + 1)...] {
+        remaining = sibling.subtractingPaintedArea(from: remaining, in: window)
 
-      // Reduce visibility based on overlap area
-      let overlapArea = overlap.width * overlap.height
-      visibility -= (overlapArea / contentArea) * 100
-      // Subtract the overlapping area from visible rect
-      currentVisibleRect = currentVisibleRect.subtracting(overlap)
-
-      guard !currentVisibleRect.isNull else {
-        return 0  // Fully obscured
+        guard !remaining.isNull else {
+          return .null  // Fully obscured
+        }
       }
+
+      view = superview
     }
 
     // Check for system UI elements like tab bars
-    if let rootVC = window?.rootViewController {
-      let systemAdjusted = adjustForSystemUI(
-        viewFrame: contentFrameInWindow,
-        visibleRect: currentVisibleRect,
-        visibility: visibility,
-        viewController: rootVC
-      )
-      visibility = systemAdjusted.exposedPercentage
-      currentVisibleRect = systemAdjusted.visibleRectangle ?? .null
+    if let rootViewController = window?.rootViewController {
+      remaining = subtractingSystemUI(from: remaining, viewController: rootViewController)
     }
 
-    return max(0, visibility)  // Clamp to 0% minimum
+    return remaining
+  }
+
+  /// Removes the area this view paints over
+  ///
+  /// - Note: A view that only groups others paints nothing itself, so its subviews are the
+  ///   ones that can obscure the ad.
+  private func subtractingPaintedArea(from rect: CGRect, in window: UIWindow?) -> CGRect {
+    guard !isHidden, alpha > 0, !RevJetSDK.isFriendlyObstruction(self) else { return rect }
+
+    let frameInWindow = convert(bounds, to: window)
+    guard frameInWindow.intersects(rect) else { return rect }
+
+    guard !paintsOverContent else { return rect.subtracting(frameInWindow) }
+
+    var remaining = rect
+    for subview in subviews {
+      remaining = subview.subtractingPaintedArea(from: remaining, in: window)
+
+      guard !remaining.isNull else { return .null }
+    }
+
+    return remaining
+  }
+
+  /// Whether the view draws over what is behind it
+  private var paintsOverContent: Bool {
+    if let backgroundColor, backgroundColor.cgColor.alpha > 0 { return true }
+    if layer.contents != nil { return true }
+    if self is UIVisualEffectView { return true }
+    if let imageView = self as? UIImageView { return imageView.image != nil }
+    if let label = self as? UILabel { return !(label.text ?? "").isEmpty }
+
+    return false
   }
 
   /// Special adjustment for aspect fit content to only count visible image area
@@ -258,9 +268,10 @@ extension UIView {
     }
 
     // Recalculate visibility based on image area rather than view area
-    let contentArea = contentFrame.width * contentFrame.height
-    let visibleImageArea = adjustedVisibleRect.width * adjustedVisibleRect.height
-    let adjustedVisibility = contentArea > 0 ? (visibleImageArea / contentArea) * 100 : 0
+    let adjustedVisibility = calculateVisibilityPercentage(
+      contentFrame: contentFrame,
+      visibleRect: adjustedVisibleRect
+    )
 
     return (adjustedVisibility, adjustedVisibleRect)
   }
@@ -279,71 +290,27 @@ extension UIView {
     return nil
   }
 
-  /// Gets all sibling views that could potentially obscure this view
-  /// (views that come after this one in the subviews array and are visible)
-  private func getObscuringSiblings() -> [UIView] {
-    guard let superview = superview else { return [] }
-    // Get index of this view in superview's subviews
-    let index = superview.subviews.firstIndex(of: self) ?? 0
-    // Return all subsequent views that are visible and interactive
-    return Array(superview.subviews[(index + 1)...])
-      .filter { !$0.isHidden && $0.alpha > 0 && $0.isUserInteractionEnabled }
-  }
-
-  /// Adjusts visibility for system UI components (nav bars, tab bars, etc.)
-  private func adjustForSystemUI(
-    viewFrame: CGRect,
-    visibleRect: CGRect,
-    visibility: CGFloat,
-    viewController: UIViewController
-  ) -> ExposureData {
-    var visibility = visibility
-    var visibleRect = visibleRect
+  /// Removes the parts of the rectangle that system UI components are covering
+  private func subtractingSystemUI(from rect: CGRect, viewController: UIViewController) -> CGRect {
+    var remaining = rect
 
     // Check for tab bars
-    if let tabBarVC = viewController as? UITabBarController, !tabBarVC.tabBar.isHidden {
-      adjustForObscuringFrame(
-        tabBarVC.view.convert(tabBarVC.tabBar.frame, to: window),
-        viewFrame: viewFrame,
-        visibility: &visibility,
-        visibleRect: &visibleRect
+    if let tabBarController = viewController as? UITabBarController, !tabBarController.tabBar.isHidden {
+      remaining = remaining.subtracting(
+        tabBarController.view.convert(tabBarController.tabBar.frame, to: window)
       )
     }
 
     // Recursively check child view controllers
     for child in viewController.children {
-      let result = adjustForSystemUI(
-        viewFrame: viewFrame,
-        visibleRect: visibleRect,
-        visibility: visibility,
-        viewController: child
-      )
-      visibility = result.exposedPercentage
-      visibleRect = result.visibleRectangle ?? .null
+      guard !remaining.isNull else {
+        return .null
+      }
+
+      remaining = subtractingSystemUI(from: remaining, viewController: child)
     }
 
-    return ExposureData(
-      exposedPercentage: visibility,
-      visibleRectangle: visibleRect.isNull ? nil : visibleRect
-    )
-  }
-
-  /// Helper to adjust visibility for a single obscuring frame
-  private func adjustForObscuringFrame(
-    _ frame: CGRect,
-    viewFrame: CGRect,
-    visibility: inout CGFloat,
-    visibleRect: inout CGRect
-  ) {
-    let overlap = visibleRect.intersection(frame)
-    guard !overlap.isNull else { return }
-
-    // Reduce visibility based on overlap percentage
-    let viewArea = viewFrame.width * viewFrame.height
-    let overlapArea = overlap.width * overlap.height
-    visibility -= (overlapArea / viewArea) * 100
-    // Subtract overlapping area from visible rect
-    visibleRect = visibleRect.subtracting(overlap)
+    return remaining
   }
 
   /// Final validation of exposure data before returning

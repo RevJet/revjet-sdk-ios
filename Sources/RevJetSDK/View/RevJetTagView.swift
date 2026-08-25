@@ -34,15 +34,6 @@ public class RevJetTagView: UIView {
   /// These are retained for the lifetime of the view to support reactive height and event updates.
   package var cancellables = Set<AnyCancellable>()
 
-  /// Optional height constraint used when layout presets involve dynamic sizing.
-  private var heightConstraint: NSLayoutConstraint?
-
-  /// Optional bottom constraint used to align the view within its superview.
-  private var bottomConstraint: NSLayoutConstraint?
-
-  /// Optional top constraint used to align the view within its superview.
-  private var topConstraint: NSLayoutConstraint?
-
   // MARK: - Initializers
 
   /// Initializes a `RevJetTagView` with the specified tag and delegate.
@@ -72,7 +63,7 @@ public class RevJetTagView: UIView {
     setupView()
 
     // Assign event handlers to the tag
-    bindEventHandlers(for: tag)
+    bindEventHandlers()
   }
 
   /// Initializer required for compatibility with Interface Builder.
@@ -104,60 +95,56 @@ public class RevJetTagView: UIView {
     ])
   }
 
-  /// Binds event handlers for the given tag.
-  ///
-  /// - Parameter tag: The `Tag` object whose events will be handled.
-  private func bindEventHandlers(for tag: Tag) {
-    tag.model.onBeforeLoad = { [weak self] in
+  /// Binds the view's event handlers to its tag.
+  private func bindEventHandlers() {
+    tagModel.viewHandlers.onBeforeLoad = { [weak self] in
       guard let self else { return }
 
-      tag.onBeforeLoad?()
-      self.delegate?.revJetTagView?(self, onBeforeLoad: tag)
+      delegate?.revJetTagView?(self, onBeforeLoad: tagModel)
     }
 
-    tag.model.onLoad = { [weak self] in
+    tagModel.viewHandlers.onLoad = { [weak self] in
       guard let self else { return }
 
-      tag.onLoad?()
-      self.delegate?.revJetTagView?(self, onLoad: tag)
+      delegate?.revJetTagView?(self, onLoad: tagModel)
     }
 
-    tag.model.onClick = { [weak self] url in
+    tagModel.viewHandlers.onClick = { [weak self] url in
       guard let self else { return }
 
-      tag.onClick?(url)
-      self.delegate?.revJetTagView(self, onClick: url, for: tag)
+      delegate?.revJetTagView(self, onClick: url, for: tagModel)
     }
 
-    tag.model.onClose = { [weak self] in
+    tagModel.viewHandlers.onClose = { [weak self] in
       guard let self else { return }
 
-      tag.onClose?()
-      self.delegate?.revJetTagView?(self, onClose: tag)
+      delegate?.revJetTagView?(self, onClose: tagModel)
     }
 
-    tag.model.onError = { [weak self] error in
+    tagModel.viewHandlers.onError = { [weak self] error in
       guard let self else { return }
 
-      tag.onError?(error)
-      self.delegate?.revJetTagView?(self, onError: error, for: tag)
+      delegate?.revJetTagView?(self, onError: error, for: tagModel)
     }
 
-    tag.model.onTrackingEvent = { [weak self] event in
+    tagModel.viewHandlers.onTrackingEvent = { [weak self] event in
       guard let self else { return }
 
-      tag.onTrackingEvent?(event)
-      self.delegate?.revJetTagView?(self, onTrackingEvent: event, for: tag)
+      delegate?.revJetTagView?(self, onTrackingEvent: event, for: tagModel)
     }
 
-    if let nativeTagModel = tag.model as? NativeTag {
+    if let nativeTagModel = tagModel.model as? NativeTag {
       nativeTagModel.$tagResponse
         .compactMap({ $0 })
+        // The response is decoded off the main thread
+        .receive(on: DispatchQueue.main)
         .sink { [weak self] response in
           guard let self, let nativeTagView = currentView as? NativeTagUIView else { return }
+
+          // SwiftUI has no delegate, `withNativeTagContent(_:)` renders the response there
           guard let delegate else { return }
 
-          guard let customView = delegate.revJetTagView?(self, respondedWith: response, for: tag) else {
+          guard let customView = delegate.revJetTagView?(self, respondedWith: response, for: tagModel) else {
             let label = UILabel()
             label.text =
               "Native ad view is not specified. Please check your delegate implementation. Implementing method `RevJetTagViewDelegate.revJetTagView(_:respondedWith:for:)` is required for native tags."

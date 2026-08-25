@@ -5,7 +5,6 @@
 //  Created by Yulian Baranetskyy on 20.03.2025.
 //
 
-import EventKit
 import UIKit
 import WebKit
 
@@ -77,6 +76,12 @@ final package class WebBasedTag: TagProtocol, TagEventful {
   /// Last exposure data for the tag
   package var lastExposureData: ExposureData?
 
+  /// Last exposure data delivered to the creative
+  private var lastNotifiedExposureData: ExposureData?
+
+  /// Container position last delivered to the creative
+  private var lastNotifiedPosition: CGRect?
+
   /// Current view state for MRAID
   package var viewState: MRAID.ViewState = .default
 
@@ -109,21 +114,26 @@ final package class WebBasedTag: TagProtocol, TagEventful {
 
   /// WebView instance for displaying the tag
   package lazy var webView = {
-    let webView = WKWebView()
+    let configuration = WKWebViewConfiguration()
+
+    // Video creatives are expected to play in place, `mraid.supports('inlineVideo')` reports it
+    configuration.allowsInlineMediaPlayback = true
 
     // Register all event handlers
     WebBasedTagEvent.allCases.forEach {
-      webView.configuration.userContentController.add(coordinator, name: $0.rawValue)
+      configuration.userContentController.add(coordinator, name: $0.rawValue)
     }
 
     // Inject MRAID script
-    webView.configuration.userContentController.addUserScript(
+    configuration.userContentController.addUserScript(
       WKUserScript(
         source: MRAID.script,
         injectionTime: .atDocumentStart,
         forMainFrameOnly: true
       )
     )
+
+    let webView = WKWebView(frame: .zero, configuration: configuration)
 
     webView.navigationDelegate = coordinator
     webView.isOpaque = false
@@ -165,11 +175,11 @@ final package class WebBasedTag: TagProtocol, TagEventful {
     var customDomain = String()
 
     if let debugMode {
-      debugParam = "debug: '\(debugMode.rawValue)',"
+      debugParam = "debug: \(debugMode.rawValue.jsStringLiteral),"
     }
 
     if isCustomDomain {
-      customDomain = "custom_domain: '\(domain)',"
+      customDomain = "custom_domain: \(domain.jsStringLiteral),"
     }
 
     return """
@@ -190,15 +200,15 @@ final package class WebBasedTag: TagProtocol, TagEventful {
           <script type="text/javascript" src="https://\(domain)/bg"></script>
           <script type="text/javascript">
           REVJET_Tag({
-              _tag: '\(tag)',
-              _key: '\(key)',
+              _tag: \(tag.jsStringLiteral),
+              _key: \(key.jsStringLiteral),
               \(debugParam)
-              _plc_id: '\(plcId ?? "")',
+              _plc_id: \((plcId ?? "").jsStringLiteral),
               _opts: {
                   \(customDomain)
                   embd_tag_id: 'revjet-creative',
                   /* Additional options including custom options... */
-                  \(formattedCustomOptions(customOptions)),
+                  \(formattedCustomOptions(customOptions))
                   onload: function(tagObject) {
                       window.webkit.messageHandlers.\(WebBasedTagEvent.onLoad.rawValue).postMessage('{}');
                   },
@@ -220,8 +230,8 @@ final package class WebBasedTag: TagProtocol, TagEventful {
   }
 
   /// Custom options dictionary constructed from options array
-  var customOptions: [String: Any] {
-    var parameters: [String: Any] = [:]
+  var customOptions: [String: OptionValue] {
+    var parameters: [String: OptionValue] = [:]
 
     let allOptions = options.filter({
       if case .customDomain = $0 { return false }
@@ -275,7 +285,10 @@ final package class WebBasedTag: TagProtocol, TagEventful {
       guard let self else { return }
 
       self.isClosedByUser = false
+      self.isReady = false
       self.lastExposureData = nil
+      self.lastNotifiedExposureData = nil
+      self.lastNotifiedPosition = nil
       self.isLoaded = false
       self.isLoading = true
 
@@ -295,28 +308,14 @@ final package class WebBasedTag: TagProtocol, TagEventful {
     return self
   }
 
-  /// Preloads the tag content with optional callbacks
+  /// Preloads the tag content
   @discardableResult
-  public func preload(
-    onBeforeLoad: (() -> Void)?,
-    onLoad: (() -> Void)?
-  ) -> Self {
-    self.onBeforeLoad = onBeforeLoad
-    self.onLoad = onLoad
-
-    webView.frame = CGRect.zero
-
+  public func preload() -> Self {
     DispatchQueue.main.async { [weak self] in
-      self?.isLoaded = false
-      self?.isLoading = true
+      self?.webView.frame = .zero
     }
 
-    webView.loadHTMLString(
-      script,
-      baseURL: baseURL
-    )
-
-    return self
+    return load()
   }
 
   // MARK: - MRAID Methods
@@ -347,16 +346,20 @@ final package class WebBasedTag: TagProtocol, TagEventful {
   func notifyExposureChange(_ data: ExposureData?) {
     guard let data else { return }
 
-    // Check if data has changed from the last submitted data
-    if let lastData = lastExposureData, lastData == data {
-      return  // Data hasn't changed, no need to notify
-    }
-
     lastExposureData = data
 
+    // Kept above, so `notifyReadyEvent()` can deliver it once MRAID is ready
     guard isReady else {
       return
     }
+
+    if let lastNotified = lastNotifiedExposureData, lastNotified == data {
+      return
+    }
+
+    lastNotifiedExposureData = data
+
+    updatePosition()
 
     let exposedPercentage = data.exposedPercentage
     let visibleRectangle = data.visibleRectangle
@@ -393,48 +396,102 @@ final package class WebBasedTag: TagProtocol, TagEventful {
     }
   }
 
+  /// The ad container, in the coordinate space of the view that contains the app
+  private var containerPosition: CGRect {
+    guard let window = webView.window else { return webView.frame }
+
+    return webView.convert(webView.bounds, to: window)
+  }
+
+  /// The largest size the ad container could take
+  private var maxSize: CGSize {
+    webView.window?.bounds.size ?? UIScreen.main.bounds.size
+  }
+
+  /// The orientation the app is displayed in
+  ///
+  /// - Note: `locked` reports that `forceOrientation` is not acted on.
+  private var formattedAppOrientation: String {
+    let bounds = UIScreen.main.bounds
+    let orientation = bounds.width > bounds.height ? "landscape" : "portrait"
+
+    return "{ orientation: '\(orientation)', locked: true }"
+  }
+
+  /// Formats a position for the MRAID change event
+  private func formattedPosition(_ position: CGRect) -> String {
+    "{ x: \(position.origin.x), y: \(position.origin.y), width: \(position.width), height: \(position.height) }"
+  }
+
+  /// Reports the ad container's position, whenever it has changed
+  ///
+  /// - Note: An inline ad never leaves its default state, so both positions are the same.
+  func updatePosition() {
+    guard isReady else { return }
+
+    let position = containerPosition
+    guard position != lastNotifiedPosition else { return }
+
+    lastNotifiedPosition = position
+
+    fireChangeEvent(
+      """
+          sizeChange: { width: \(UIScreen.main.bounds.size.width), height: \(UIScreen.main.bounds.size.height) },
+          maxSize: { width: \(maxSize.width), height: \(maxSize.height) },
+          currentAppOrientation: \(formattedAppOrientation),
+          currentPosition: \(formattedPosition(position)),
+          defaultPosition: \(formattedPosition(position))
+      """
+    )
+  }
+
   /// Initializes the view with MRAID support
   func initializeView() {
     let checkSMSSupported = UIApplication.shared.canOpenURL(URL(string: "sms://")!)
     let checkTELSupported = UIApplication.shared.canOpenURL(URL(string: "tel://")!)
-    let checkCalendarSupported = checkCalendarAuthorization()
 
+    // `calendar`, `storePicture`, `vpaid` and `location` are the features this container
+    // does not implement, an ad is expected to compensate for them
     let initialState =
       """
           placementType: '\(placementType.rawValue)',
           state: '\(viewState.rawValue)',
           sizeChange: { width: \(UIScreen.main.bounds.size.width), height: \(UIScreen.main.bounds.size.height) },
+          maxSize: { width: \(maxSize.width), height: \(maxSize.height) },
+          currentAppOrientation: \(formattedAppOrientation),
+          currentPosition: \(formattedPosition(containerPosition)),
+          defaultPosition: \(formattedPosition(containerPosition)),
           supports: {
               sms: \(checkSMSSupported),
               tel: \(checkTELSupported),
-              calendar: \(checkCalendarSupported),
-              storePicture: true,
-              inlineVideo: true
+              calendar: false,
+              storePicture: false,
+              inlineVideo: true,
+              vpaid: false,
+              location: false
           }
       """
 
+    lastNotifiedPosition = containerPosition
     fireChangeEvent(initialState)
   }
 
   // MARK: - Private Methods
 
   /// Formats custom options for JavaScript
-  private func formattedCustomOptions(_ options: [String: Any]) -> String {
-    return options.map { "\($0.key): \($0.value)" }
-      .joined(separator: ",\n            ")
+  ///
+  /// Each entry carries its own trailing comma, so an empty set leaves no dangling one.
+  private func formattedCustomOptions(_ options: [String: OptionValue]) -> String {
+    return options.map { "\($0.key.jsStringLiteral): \($0.value.jsLiteral)," }
+      .joined(separator: "\n            ")
   }
 
   /// Formats custom parameters for JavaScript
-  private func formattedCustomParameters(_ parameters: [String: Any]) -> String {
-    return parameters.map { "\($0.key): '\($0.value)'" }
+  private func formattedCustomParameters(_ parameters: [String: String]) -> String {
+    return parameters.map { "\($0.key.jsStringLiteral): \($0.value.jsStringLiteral)" }
       .joined(separator: ",\n        ")
   }
 
-  /// Checks calendar authorization status
-  private func checkCalendarAuthorization() -> Bool {
-    let status = EKEventStore.authorizationStatus(for: .event)
-    return status == .notDetermined || status == .authorized
-  }
 }
 
 extension WebBasedTag: ReachabilityManagerDelegate {

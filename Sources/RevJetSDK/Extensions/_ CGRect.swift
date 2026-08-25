@@ -8,18 +8,35 @@
 import Foundation
 
 extension CGRect {
-  /// Returns a new rectangle by subtracting the intersection with another rectangle.
+  /// The area covered by the rectangle
+  var area: CGFloat {
+    isNull || isEmpty ? 0 : width * height
+  }
+
+  /// Returns the largest rectangle that remains after removing the given rectangle.
+  ///
+  /// - Note: What remains of a corner overlap is L-shaped, so the largest remaining rectangle
+  ///   is returned instead. That under-reports what is left rather than over-reporting it.
   func subtracting(_ rect: CGRect) -> CGRect {
-    // Return original if no intersection
-    if self.intersection(rect).isNull {
+    let overlap = intersection(rect)
+
+    // Nothing to remove
+    if overlap.isNull || overlap.isEmpty {
       return self
     }
 
-    let intersection = self.intersection(rect)
-    // Return null if completely contained
-    if intersection == self { return .null }
+    // Completely covered
+    if overlap.contains(self) {
+      return .null
+    }
 
-    // Return original for partial intersection
-    return self
+    let remainders = [
+      CGRect(x: minX, y: minY, width: width, height: overlap.minY - minY),
+      CGRect(x: minX, y: overlap.maxY, width: width, height: maxY - overlap.maxY),
+      CGRect(x: minX, y: minY, width: overlap.minX - minX, height: height),
+      CGRect(x: overlap.maxX, y: minY, width: maxX - overlap.maxX, height: height),
+    ]
+
+    return remainders.max(by: { $0.area < $1.area }) ?? .null
   }
 }

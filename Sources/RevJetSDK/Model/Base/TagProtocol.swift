@@ -37,10 +37,7 @@ package protocol TagProtocol: AnyObject, TagEventful {
   func reload() -> Self
 
   @discardableResult
-  func preload(
-    onBeforeLoad: (() -> Void)?,
-    onLoad: (() -> Void)?
-  ) -> Self
+  func preload() -> Self
 
   func fetchRedirectURL(
     from url: URL
@@ -52,8 +49,23 @@ extension TagProtocol {
   ///
   /// - Parameter url: The URL to fetch the redirect from.
   /// - Returns: The redirect URL, if available.
+  /// - Throws: `RevJetError.blockedDestination` when the URL, or a hop of its redirect chain,
+  ///   is not publicly routable.
   package func fetchRedirectURL(from url: URL) async throws -> URL? {
-    let (_, response) = try await URLSession.shared.data(from: url)
+    guard RequestDestination.isAllowed(url) else {
+      throw RevJetError.blockedDestination(url)
+    }
+
+    let validator = RedirectValidator()
+    let (_, response) = try await URLSession.shared.data(
+      for: URLRequest(url: url),
+      delegate: validator
+    )
+
+    if let blockedURL = validator.blockedURL {
+      throw RevJetError.blockedDestination(blockedURL)
+    }
+
     guard let httpResponse = response as? HTTPURLResponse else {
       throw RevJetError.noClickURL
     }

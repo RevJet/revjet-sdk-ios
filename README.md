@@ -8,8 +8,8 @@ RevJet SDK is a mobile advertising SDK for iOS that supports both UIKit and Swif
 
 ```swift
 // Basic import statements
-import RevJetSDK       // For UIKit
-import RevJetSwiftUI   // For SwiftUI
+import RevJetSDK          // For UIKit
+import RevJetSDKSwiftUI  // For SwiftUI
 ```
 
 ## Requirements
@@ -26,7 +26,7 @@ import RevJetSwiftUI   // For SwiftUI
 - **Tracking & Analytics**: Ensures proper tracking of ad impressions, clicks, and engagement.
 - **Viewability Compliance**: Ensures ads are visible, tappable, and not obstructed.
 - **GDPR & CCPA Compliance**: Supports user privacy regulations.
-- **Optimized Ad Targeting**: Utilizes the Identifier for Advertisers (IFA) to serve more relevant ads and improve ad performance.
+- **Optimized Ad Targeting**: Utilizes the Identifier for Advertisers (IFA) to serve more relevant ads and improve ad performance, unless COPPA compliance is enabled.
 - **Debugging Support**: Enable/disable debug logging to help troubleshoot issues during development.
 
 ## Installation
@@ -36,7 +36,7 @@ import RevJetSwiftUI   // For SwiftUI
 Add the following to your `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/revjet/RevJetSDK.git", from: "2.0.0")
+.package(url: "https://github.com/RevJet/revjet-sdk-ios.git", from: "2.1.0")
 ```
 
 ## Products
@@ -62,6 +62,9 @@ RevJetSDK provides two separate products:
 - **Methods**:
   - `static func setDebugEnabled(_ enabled: Bool)`: Enables or disables debug console output.
   - `static func setCOPPACompliance(enabled: Bool)`: Configures COPPA compliance mode for child-directed apps.
+  - `static func registerFriendlyObstruction(_ view: UIView)`: Declares a view that is expected to overlay ads.
+  - `static func unregisterFriendlyObstruction(_ view: UIView)`: Stops treating a view as a friendly obstruction.
+  - `static func clearFriendlyObstructions()`: Stops treating any view as a friendly obstruction.
 
   Example usage:
   ```swift
@@ -71,12 +74,27 @@ RevJetSDK provides two separate products:
   // Enable debug logging
   RevJetSDK.setDebugEnabled(true)
   ```
+
+### Friendly Obstructions
+
+Viewability is measured from what the user can actually see, so a view drawn on top of an ad
+reduces the ad's reported exposure. App chrome that unavoidably overlays ads - a floating action
+button, a player control bar - can be declared instead, and is then left out of that measurement:
+
+```swift
+RevJetSDK.registerFriendlyObstruction(floatingActionButton)
+```
+
+Subviews of a registered view are covered as well. Views are held weakly, so a registered view
+that goes away needs no clean-up. Register only chrome that genuinely belongs to your app - an
+overlay declared here still hides the ad from the user.
   
 ### COPPA Compliance
 
 When enabled (`true`), this setting activates compliance with the [Children's Online Privacy Protection Act (COPPA)](https://www.ftc.gov/enforcement/rules/rulemaking-regulatory-reform-proceedings/childrens-online-privacy-protection-rule) and will:
 
 ✅ **Disable**  
+- Reporting of the Identifier for Advertisers (IFA), for both native and web-based tags  
 - Personalized ad targeting  
 - User data collection for targeting  
 
@@ -93,8 +111,8 @@ When enabled (`true`), this setting activates compliance with the [Children's On
 func application(_ application: UIApplication, 
                 didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
     
-    RevJetSDK.setCOPPACompliance(enabled: false)  // For child-directed apps
-    RevJetSDK.setDebugEnabled(true)             // During development
+    RevJetSDK.setCOPPACompliance(enabled: true)  // For child-directed apps
+    RevJetSDK.setDebugEnabled(true)              // During development
     
     return true
 }
@@ -111,7 +129,10 @@ func application(_ application: UIApplication,
       tag: String,
       key: String,
       plcId: String? = nil,
-      debugMode: DebugMode? = nil,  // Enable debug/testing modes
+      isScrollEnabled: Bool = false,       // Web-based tags only
+      updateDynamicHeight: Bool = false,   // Follow the height the creative asks for
+      reloadsOnReachable: Bool = false,    // Reload once the network is back
+      debugMode: DebugMode? = nil,         // Enable debug/testing modes
       options: [Option] = [],
       customParameters: [String: String] = [:]
   )
@@ -127,9 +148,50 @@ func application(_ application: UIApplication,
   - `isLoaded: Bool`: Indicates whether the tag has finished loading its content.
   - `isLoading: Bool`: Indicates whether the tag is currently in the process of loading its content.
   - `isClosedByUser: Bool`: Indicates whether the tag was closed by the user.
+  - `isScrollEnabled: Bool`: Whether scrolling is enabled inside a web-based ad.
+  - `updateDynamicHeight: Bool`: Whether the tag follows the height requested by the creative.
+  - `responsiveHeight: CGFloat?`: The height the creative asked for, when `updateDynamicHeight` is enabled.
 - **Methods**:
   - `reload()`: Reloads the tag's content.
-  - `preload(onBeforeLoad: (() -> Void)?, onLoad: (() -> Void)?) -> Self`: Preloads the tag's content, optionally specifying closures to be called before and after loading.
+  - `preload(onBeforeLoad: (() -> Void)? = nil, onLoad: (() -> Void)? = nil) -> Self`: Loads the tag's content ahead of display, optionally specifying closures to be called before and after loading. The closures stay in place for later loads.
+  - `goToLP(_ url: String? = nil)`: Opens the landing page of a native ad, optionally overriding its destination. The resolved URL is delivered through `onClick`.
+  - `goToLPEvent(_ eventTag: String)`: Tracks an event by ID and opens the landing page.
+  - `goToLPEventByName(_ eventName: String)`: Tracks an event by name and opens the landing page.
+
+  > Native ads do not open their landing page on their own. Call one of the `goToLP` methods from
+  > your own tap handling, then open the URL delivered to `onClick`.
+
+#### `Option`
+
+Options configure how the ad server and the creative behave. They are passed as `options:` when
+creating a `Tag`, and reach both native and web-based tags.
+
+| Option | Sent as | Description |
+| --- | --- | --- |
+| `.impBannerSize((width: Int, height: Int))` | `_imp_banner_size` | Requested creative size, e.g. `(width: 300, height: 250)`. |
+| `.autoscale(Bool, mode: ScaleMode = .fitToWidth)` | `autoscale`, `autoscale_mode` | Scales the creative to its container. |
+| `.autohide(Bool)` | `autohide` | Hides the ad slot when no creative is served. |
+| `.responsive(Bool)` | `responsive` | Lets the creative size itself to the container. |
+| `.responsiveHeight(ResponsiveDimension)` | `responsive_height` | How the height is determined. |
+| `.responsiveWidth(ResponsiveDimension)` | `responsive_width` | How the width is determined. |
+| `.adaptiveSizes([String])` | `adaptive_sizes` | Sizes the server may choose from, e.g. `["300x250", "320x50"]`. |
+| `.deliveryMethod(DeliveryMethod)` | `delivery_method` | Delivery format of the ad. |
+| `.inApp(String)` | `in_app` | Identifies the hosting app to the ad server. |
+| `.noSession(Bool)` | `no_session` | Excludes the request from session tracking. |
+| `.content(String)` | `content` | Contextual content passed to the creative. |
+| `.customDomain(String)` | - | Serves the tag from another domain instead of `ads.revjet.com`. |
+| `.custom([String: OptionValue])` | each key | Any further options the ad server accepts. |
+
+Supporting types:
+
+- `ScaleMode`: `.bestFit`, `.fitToWidth` (default), `.fitToHeight`
+- `ResponsiveDimension`: `.fixed`, `.dynamic`, `.fit`
+- `DeliveryMethod`: `.banner`
+- `DebugMode`: `.emulate` - keeps test runs out of production statistics
+- `OptionValue`: `.string`, `.int`, `.double`, `.bool`, and their literals, e.g. `.custom(["tier": "gold", "score": 7])`
+
+`customParameters` differ from options: they are sent to the ad server as request parameters of
+their own, rather than configuring the tag.
 
 #### `RevJetTagView`
 - **Description**: A `UIView` subclass for rendering ads in UIKit-based applications.
@@ -141,7 +203,7 @@ func application(_ application: UIApplication,
   )
   ```
 
-## Public Interface
+## Ad View Layout
 
 ### Ad View Mounting (`mountAdView(in:preset:)`)
 
@@ -176,9 +238,9 @@ public func mountAdView(in superview: UIView, preset: ConstraintPreset)
    - Note: Dynamic height not supported
 
 #### Dynamic Height Behavior:
-- Automatically observes `responsiveHeight` changes
-- Smoothly animates height adjustments
-- Maintains proper edge constraints during transitions
+- Requires the tag to be created with `updateDynamicHeight: true`, and the `.top` or `.bottom` preset
+- Observes `responsiveHeight` changes reported by the creative and updates the height constraint
+- Falls back to the preset's edge constraints whenever no height is reported
 
 #### Example Usage:
 ```swift
@@ -186,7 +248,8 @@ let adView = RevJetTagView(tag: myTag, delegate: self)
 adView.mountAdView(in: containerView, preset: .top(padding: UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0)))
 ```
 
-#### `RevJetTag`
+## `RevJetTag` (SwiftUI)
+
 - **Description**: A SwiftUI wrapper for displaying ads. The `RevJetTag` SwiftUI component automatically sizes itself to fit your native ad content when using the `withNativeTagContent` modifier.
 - **Initializer**:
   ```swift
@@ -355,7 +418,7 @@ class ViewController: UIViewController, RevJetTagViewDelegate {
 ### SwiftUI
 
 ```swift
-import RevJetSwiftUI
+import RevJetSDKSwiftUI
 import SwiftUI
 
 struct AdView: View {
@@ -384,12 +447,12 @@ struct AdView: View {
             onClose: {
                 // Optional: Called when the user triggers the ad to close.
             },
-            onTrackingEvent: {
+            onTrackingEvent: { event in
                 // Optional: Called when the tracking event occurs on a tag.
             },
             onError: { error in
                 // Optional: Called when an error occurs during ad loading or rendering.
-            },
+            }
         )
         .withNativeTagContent { response in
             // Implement only for native tags
@@ -429,3 +492,35 @@ The `Tag` class is the core component of the RevJetSDK, responsible for managing
 - **Event Handling**: The class provides event handlers (`onBeforeLoad`, `onLoad`, `onClick`, etc.) that allow developers to respond to key events during the tag's lifecycle.
 - **Model Binding**: The `Tag` class binds to an underlying model (`NativeTag` or `WebBasedTag`) that implements the `TagProtocol`. This allows the `Tag` class to abstract away the implementation details of different tag types.
 - **Method Chaining**: Method `preload()` returns `Self`, enabling method chaining for a more fluent API.
+
+## Running Tests
+
+The tests live in the Swift package, and `RevJetSample.xcodeproj` does not contain them, so open the
+package itself rather than the sample project:
+
+- **Xcode**: open `Package.swift`, choose any iOS simulator, press ⌘U.
+- **Command line**: run `xcodebuild` from a directory that holds only the package, otherwise it
+  resolves the sample project instead:
+
+  ```sh
+  cd $(mktemp -d) && ln -s "$OLDPWD"/{Package.swift,Sources,Tests} .
+  xcodebuild -scheme RevJetSDK-Package \
+    -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max' test
+  ```
+
+About half of the tests load real creatives from `ads.revjet.com` and need a network connection. The
+remaining ones run offline and cover exposure geometry, privacy, option encoding and event wiring:
+
+```sh
+xcodebuild -scheme RevJetSDK-Package -destination '...' test \
+  -only-testing:RevJetSDKTests/RevJetSDKExposureTests \
+  -only-testing:RevJetSDKTests/RevJetSDKPrivacyTests \
+  -only-testing:RevJetSDKTests/RevJetSDKTagEventTests
+```
+
+Sources are formatted with [swift-format](https://github.com/swiftlang/swift-format) using the
+`.swift-format` configuration in the repository root:
+
+```sh
+xcrun swift-format format --configuration .swift-format -i -r Sources Tests
+```

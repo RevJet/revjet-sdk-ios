@@ -56,7 +56,6 @@ final package class NativeTag: TagProtocol, TagEventful {
   package let customParameters: [String: String]
 
   // MARK: - Private Properties
-  package var clickURL: URL?
   private var viewableTimer: Timer?
   private var invisibilityTimer: Timer?
   private var lastExposureData: ExposureData?
@@ -83,6 +82,9 @@ final package class NativeTag: TagProtocol, TagEventful {
   private let plcIdQueryParam = "_plc_id"
   private let keyQueryParam = "adkey"
   private let debugQueryParam = "debug"
+  private let sdkQueryParam = "_js_sdk"
+  private let ifaQueryParam = "_js_ifa"
+  private let appIdQueryParam = "_js_app_id"
   private let cxQueryParam = "_cx"
   private let cyQueryParam = "_cy"
   private let cwQueryParam = "_cw"
@@ -130,20 +132,33 @@ final package class NativeTag: TagProtocol, TagEventful {
       items.append(URLQueryItem(name: debugQueryParam, value: debugMode.rawValue))
     }
 
+    // The same identity the JavaScript tag reports through `MRAID_ENV`
+    items.append(URLQueryItem(name: sdkQueryParam, value: RevJetSDK.name))
+    items.append(URLQueryItem(name: appIdQueryParam, value: RevJetSDK.hostAppBundleID))
+
+    let advertisingIdentifier = RevJetSDK.advertisingIdentifier
+    if !advertisingIdentifier.isEmpty {
+      items.append(URLQueryItem(name: ifaQueryParam, value: advertisingIdentifier))
+    }
+
     let allOptions = options.filter({
       if case .customDomain = $0 { return false }
-      if case .custom = $0 { return false }
 
       return true
     })
 
-    let allQueryItems = allOptions.map { option in
+    let allQueryItems = allOptions.flatMap { option in
       option.queryItem.map({
-        URLQueryItem(name: $0.0, value: "\($0.1)")
+        URLQueryItem(name: $0.0, value: $0.1.stringValue)
       })
-    }.flatMap({ $0 })
+    }
 
     items.append(contentsOf: allQueryItems)
+    items.append(
+      contentsOf: customParameters.sorted(by: { $0.key < $1.key })
+        .map({ URLQueryItem(name: $0.key, value: $0.value) })
+    )
+
     return items
   }
 
@@ -357,42 +372,48 @@ final package class NativeTag: TagProtocol, TagEventful {
   // MARK: - Ad Lifecycle
   @discardableResult
   public func load() -> Self {
-    DispatchQueue.main.async { [weak self] in
-      self?.firedEvents.removeAll()
-      self?.tagResponse = nil
-      self?.clickURL = nil
-      self?.isLoaded = false
-      self?.isLoading = true
-      self?.onBeforeLoad?()
-    }
+    // The reset has to be in place before the response can arrive
+    Task { @MainActor [weak self] in
+      guard let self else { return }
 
-    Task {
+      firedEvents.removeAll()
+      tagResponse = nil
+      isLoaded = false
+      isLoading = true
+      onBeforeLoad?()
+
       await fetchTagData()
     }
+
     return self
   }
 
   package func fetchTagData() async {
     do {
       let (data, _) = try await URLSession.shared.data(from: adRequestURL)
-      tagResponse = try JSONDecoder().decode(NativeTagResponse.self, from: data)
+      let response = try JSONDecoder().decode(NativeTagResponse.self, from: data)
 
-      trackEvent(.adLoadStart)
+      // The state below is also read and written by the timers, which run on the main thread
+      await MainActor.run {
+        tagResponse = response
 
-      async let redirectURLResult = fetchRedirectURL(from: tagResponse!.link)
+        trackEvent(.adLoadStart)
 
-      clickURL = try await redirectURLResult
+        isLoaded = true
 
-      isLoaded = true
+        trackEvent(.adLoaded)
+        onLoad?()
 
-      trackEvent(.adLoaded)
-      onLoad?()
+        isLoading = false
+      }
     } catch {
-      self.isLoaded = false
-      onError?(error)
-    }
+      await MainActor.run {
+        isLoaded = false
+        onError?(error)
 
-    self.isLoading = false
+        isLoading = false
+      }
+    }
   }
 
   /// Handles a click event on the tag.
@@ -517,15 +538,6 @@ final package class NativeTag: TagProtocol, TagEventful {
     )
   }
 
-  /// Fetches the image from the specified URL.
-  ///
-  /// - Parameter url: The URL to fetch the image from.
-  /// - Returns: The fetched `UIImage`, if available.
-  private func fetchImage(from url: URL) async throws -> UIImage? {
-    let (imageData, _) = try await URLSession.shared.data(from: url)
-    return UIImage(data: imageData)
-  }
-
   /// Reloads the tag's content.
   ///
   /// - Returns: The tag instance, conforming to `TagProtocol`.
@@ -538,19 +550,12 @@ final package class NativeTag: TagProtocol, TagEventful {
 
   // MARK: - Loading and Preloading
 
-  /// Preloads the tag's content and optionally specifies closures to be called before and after loading.
+  /// Preloads the tag's content.
   ///
-  /// - Parameters:
-  ///   - onBeforeLoad: A closure to be called before the tag begins loading.
-  ///   - onLoad: A closure to be called after the tag has successfully loaded.
   /// - Returns: The tag instance for method chaining.
   @discardableResult
-  public func preload(onBeforeLoad: (() -> Void)?, onLoad: (() -> Void)?) -> Self {
-    self.onBeforeLoad = onBeforeLoad
-    self.onLoad = onLoad
-
-    load()
-    return self
+  public func preload() -> Self {
+    return load()
   }
 }
 

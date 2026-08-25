@@ -13,6 +13,7 @@ enum RevJetError: Error, LocalizedError {
   case trackingEventDetailsUnavailable
   case invalidLPFormat(base: URL, location: String)
   case noRedirectURL(Error)
+  case blockedDestination(URL)
 
   var errorDescription: String? {
     switch self {
@@ -29,6 +30,9 @@ enum RevJetError: Error, LocalizedError {
       return "URL construction failed for base: \(base.absoluteString), with location: \(location)"
     case .trackingEventDetailsUnavailable:
       return "Tracking event details are unavailable."
+    case .blockedDestination(let url):
+      return
+        "The SDK refused to request '\(url.absoluteString)'. Only publicly routable destinations are requested, so that content shown by the SDK cannot reach the loopback interface or a private network."
     }
   }
 }

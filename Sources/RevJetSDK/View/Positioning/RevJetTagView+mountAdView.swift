@@ -115,46 +115,6 @@ extension RevJetTagView {
     )
   }
 
-  /// Activates constraints specific to each preset
-  private func activatePresetSpecificConstraints(
-    _ preset: ConstraintPreset,
-    in superview: UIView
-  ) {
-    switch preset {
-    case .fillSuperview(let padding):
-      activateCommonConstraints(
-        in: superview,
-        padding: padding
-      )
-      activateFillSuperviewConstraints(
-        padding: padding,
-        superview: superview
-      )
-
-    case .top(let padding):
-      activateCommonConstraints(
-        in: superview,
-        padding: padding
-      )
-      let dynamicConstraints = setupTopConstraints(
-        padding: padding,
-        superview: superview
-      )
-      setupDynamicHeight(using: dynamicConstraints)
-
-    case .bottom(let padding):
-      activateCommonConstraints(in: superview, padding: padding)
-      let dynamicConstraints = setupBottomConstraints(
-        padding: padding,
-        superview: superview
-      )
-      setupDynamicHeight(using: dynamicConstraints)
-
-    case .custom:
-      break  // Handled in mountAdView
-    }
-  }
-
   // MARK: - Preset Configurations
 
   /// Sets up fillSuperview constraints

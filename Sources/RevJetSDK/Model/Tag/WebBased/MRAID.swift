@@ -39,11 +39,11 @@ package struct MRAID {
     /* MRAID */
     window.MRAID_ENV = {
         version: '3.0',
-        sdk: '\(RevJetSDK.self)',
+        sdk: '\(RevJetSDK.name)',
         sdkVersion: '\(RevJetSDK.version)',
         appId: '\(RevJetSDK.hostAppBundleID)',
         ifa: '\(RevJetSDK.advertisingIdentifier)',
-        limitAdTracking: \(RevJetSDK.isIFAAuthorized),
+        limitAdTracking: \(RevJetSDK.isAdTrackingLimited),
         coppa: \(RevJetSDK.isCOPPACompliant)
     };
 
@@ -76,18 +76,34 @@ package struct MRAID {
         let state = STATES.LOADING;
         let placementType = PLACEMENT_TYPES.UNKNOWN;
         let screenSize = {};
+        let maxSize = {};
+        let currentAppOrientation = { orientation: 'portrait', locked: true };
+        let currentPosition = { x: 0, y: 0, width: 0, height: 0 };
+        let defaultPosition = { x: 0, y: 0, width: 0, height: 0 };
         let supportProperties = {
             sms: false,
             tel: false,
             calendar: false,
             storePicture: false,
-            inlineVideo: false
+            inlineVideo: false,
+            vpaid: false,
+            location: false
         };
         let lastExposureData = null;
+        let viewable = false;
+
+        // Only stored: an inline banner cannot act on them, and expansion is not supported
+        let expandProperties = { width: null, height: null, useCustomClose: false };
+        let orientationProperties = { allowOrientationChange: true, forceOrientation: 'none' };
 
         // Utility functions
         const contains = function(value, array) {
             return array.includes(value);
+        };
+
+        const reportNotSupported = function(action) {
+            logDebug(`🔴 ${action} is not supported by this container`);
+            broadcastEvent(EVENTS.ERROR, 'Not supported by this container.', action);
         };
 
         const logDebug = function(message) {
@@ -175,6 +191,26 @@ package struct MRAID {
                 }
             },
 
+            maxSize: function(val) {
+                broadcastEvent(EVENTS.INFO, 'Set maxSize to ' + JSON.stringify(val));
+                maxSize = val;
+            },
+
+            currentAppOrientation: function(val) {
+                broadcastEvent(EVENTS.INFO, 'Set currentAppOrientation to ' + JSON.stringify(val));
+                currentAppOrientation = val;
+            },
+
+            currentPosition: function(val) {
+                broadcastEvent(EVENTS.INFO, 'Set currentPosition to ' + JSON.stringify(val));
+                currentPosition = val;
+            },
+
+            defaultPosition: function(val) {
+                broadcastEvent(EVENTS.INFO, 'Set defaultPosition to ' + JSON.stringify(val));
+                defaultPosition = val;
+            },
+
             supports: function(val) {
                 broadcastEvent(EVENTS.INFO, 'Set supports to ' + JSON.stringify(val));
                 supportProperties = val;
@@ -208,6 +244,152 @@ package struct MRAID {
                 return state;
             },
 
+            getScreenSize: function() {
+                logDebug(`🟢 Ad asked for the screen size: ${JSON.stringify(screenSize)}`);
+                return { width: screenSize.width, height: screenSize.height };
+            },
+
+            getCurrentAppOrientation: function() {
+                logDebug(`🟢 Ad asked for the app orientation: ${JSON.stringify(currentAppOrientation)}`);
+                return {
+                    orientation: currentAppOrientation.orientation,
+                    locked: currentAppOrientation.locked
+                };
+            },
+
+            getMaxSize: function() {
+                logDebug(`🟢 Ad asked for the maximum size: ${JSON.stringify(maxSize)}`);
+                return { width: maxSize.width, height: maxSize.height };
+            },
+
+            getCurrentPosition: function() {
+                logDebug(`🟢 Ad asked for its position: ${JSON.stringify(currentPosition)}`);
+                return {
+                    x: currentPosition.x,
+                    y: currentPosition.y,
+                    width: currentPosition.width,
+                    height: currentPosition.height
+                };
+            },
+
+            getDefaultPosition: function() {
+                logDebug(`🟢 Ad asked for its default position: ${JSON.stringify(defaultPosition)}`);
+                return {
+                    x: defaultPosition.x,
+                    y: defaultPosition.y,
+                    width: defaultPosition.width,
+                    height: defaultPosition.height
+                };
+            },
+
+            /* The container serves inline ads only, these report an error rather than being absent */
+            expand: function() {
+                reportNotSupported('expand');
+            },
+
+            resize: function() {
+                reportNotSupported('resize');
+            },
+
+            unload: function() {
+                reportNotSupported('unload');
+            },
+
+            playVideo: function() {
+                reportNotSupported('playVideo');
+            },
+
+            storePicture: function() {
+                reportNotSupported('storePicture');
+            },
+
+            createCalendarEvent: function() {
+                reportNotSupported('createCalendarEvent');
+            },
+
+            setResizeProperties: function() {
+                reportNotSupported('setResizeProperties');
+            },
+
+            getResizeProperties: function() {
+                reportNotSupported('getResizeProperties');
+            },
+
+            getLocation: function() {
+                reportNotSupported('getLocation');
+                return -1;
+            },
+
+            getPlacementType: function() {
+                logDebug(`🟢 Ad asked for a placement type: ${placementType}`);
+                return placementType;
+            },
+
+            /** @deprecated in MRAID 3.0, kept for backwards compatibility */
+            isViewable: function() {
+                logDebug(`🟢 Ad asked whether it is viewable: ${viewable}`);
+                return viewable;
+            },
+
+            getExpandProperties: function() {
+                // Before they are set, the sizes reported are those of the screen
+                const properties = {
+                    width: expandProperties.width != null ? expandProperties.width : screenSize.width,
+                    height: expandProperties.height != null ? expandProperties.height : screenSize.height,
+                    useCustomClose: expandProperties.useCustomClose,
+                    isModal: true
+                };
+
+                logDebug(`🟢 Ad asked for expand properties: ${JSON.stringify(properties)}`);
+                return properties;
+            },
+
+            setExpandProperties: function(properties) {
+                if (!properties) {
+                    logDebug(`🔴 Properties are required for setExpandProperties`);
+                    broadcastEvent(EVENTS.ERROR, 'Properties are required.', 'setExpandProperties');
+                    return;
+                }
+
+                // `isModal` is read only, `useCustomClose` is ignored by an MRAID 3.0 host
+                if (properties.width != null) expandProperties.width = properties.width;
+                if (properties.height != null) expandProperties.height = properties.height;
+                if (properties.useCustomClose != null) expandProperties.useCustomClose = properties.useCustomClose;
+
+                logDebug(`🟢 Ad set expand properties: ${JSON.stringify(expandProperties)}`);
+            },
+
+            getOrientationProperties: function() {
+                logDebug(`🟢 Ad asked for orientation properties: ${JSON.stringify(orientationProperties)}`);
+                return {
+                    allowOrientationChange: orientationProperties.allowOrientationChange,
+                    forceOrientation: orientationProperties.forceOrientation
+                };
+            },
+
+            setOrientationProperties: function(properties) {
+                if (!properties) {
+                    logDebug(`🔴 Properties are required for setOrientationProperties`);
+                    broadcastEvent(EVENTS.ERROR, 'Properties are required.', 'setOrientationProperties');
+                    return;
+                }
+
+                if (properties.allowOrientationChange != null) {
+                    orientationProperties.allowOrientationChange = properties.allowOrientationChange;
+                }
+
+                if (properties.forceOrientation != null) {
+                    if (contains(properties.forceOrientation, ['portrait', 'landscape', 'none'])) {
+                        orientationProperties.forceOrientation = properties.forceOrientation;
+                    } else {
+                        logDebug(`🔴 Unknown forceOrientation: ${properties.forceOrientation}`);
+                        broadcastEvent(EVENTS.ERROR, 'Unknown forceOrientation.', 'setOrientationProperties');
+                    }
+                }
+
+                logDebug(`🟢 Ad set orientation properties: ${JSON.stringify(orientationProperties)}`);
+            },
+
             open: function(url) {
                 logDebug(`🟢 Ad requested to open URL: ${url}`);
                 window.webkit.messageHandlers.\(WebBasedTagEvent.onClick.rawValue).postMessage(url);
@@ -216,6 +398,12 @@ package struct MRAID {
             close: function() {
                 logDebug(`🟢 Ad requested to close`);
                 window.webkit.messageHandlers.\(WebBasedTagEvent.close.rawValue).postMessage({});
+            },
+
+            supports: function(feature) {
+                const isSupported = supportProperties[feature] === true;
+                logDebug(`🟢 Ad asked whether ${feature} is supported: ${isSupported}`);
+                return isSupported;
             },
 
             setSupports: function(sms, tel, calendar, storePicture, inlineVideo) {
@@ -304,6 +492,13 @@ package struct MRAID {
 
                 logDebug(`🟢 Host fired a exposure change event, exposedPercentage: ${exposedPercentage}, visibleRectangle: ${JSON.stringify(visibleRectangle)}, occlusionRectangles: ${JSON.stringify(occlusionRectangles)}`);
                 broadcastEvent(EVENTS.EXPOSURECHANGE, exposedPercentage, visibleRectangle, occlusionRectangles);
+
+                // MRAID does not define a threshold for what counts as viewable
+                const isNowViewable = exposedPercentage > 0;
+                if (isNowViewable !== viewable) {
+                    viewable = isNowViewable;
+                    broadcastEvent(EVENTS.VIEWABLECHANGE, viewable);
+                }
             },
 
             /** @private */

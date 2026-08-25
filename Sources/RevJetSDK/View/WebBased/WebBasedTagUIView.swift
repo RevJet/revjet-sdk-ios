@@ -107,7 +107,9 @@ package class WebBasedTagUIView: UIView, TagUIViewProtocol {
 
   /// Loads the ad content if it hasn't already been loaded.
   package func loadAd() {
-    model.load()
+    if !model.isLoaded, !model.isLoading {
+      model.load()
+    }
   }
 
   /// Sets up exposure tracking for the view.

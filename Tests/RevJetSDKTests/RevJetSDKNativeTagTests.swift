@@ -30,7 +30,7 @@ final class RevJetSDKNativeTagTests: XCTestCase {
       key: "b37",
       reloadsOnReachable: true,
       debugMode: .emulate,
-      options: [:]
+      options: []
     )
 
     // Pre-fetch tag data to prepare for tests
@@ -50,24 +50,56 @@ final class RevJetSDKNativeTagTests: XCTestCase {
     XCTAssertEqual(debugMode, .emulate, "Debug mode should be set to emulate")
   }
 
-  func testAdRequestURLConstruction() async throws {
+  func testAdRequestURLConstruction() throws {
     // Given
-    // Tag is initialized in setUp()
+    let model = try XCTUnwrap(nativeTagModel, "Tag model should be NativeTag")
 
     // When
-    let adRequestURL = try XCTUnwrapAsync(
-      nativeTagModel?.adRequestURL,
-      "Ad request URL should be constructable"
-    )
+    let url = try model.adRequestURL
 
     // Then
-    XCTAssertEqual(adRequestURL.host, "ads.revjet.com", "Host should match custom domain")
+    XCTAssertEqual(url.host, "ads.revjet.com", "Host should match the default domain")
+    XCTAssertEqual(url.path, "/tag355022", "Path should be the tag ID")
+    XCTAssertEqual(queryValue("_plc_id", in: url), "", "URL should contain empty plc_id")
+    XCTAssertEqual(queryValue("adkey", in: url), "b37", "URL should contain ad key")
+    XCTAssertEqual(queryValue("debug", in: url), "emulate", "URL should contain debug mode")
+  }
 
-    let absoluteString = adRequestURL.absoluteString
-    XCTAssertTrue(absoluteString.contains("tag355022"), "URL should contain tag ID")
-    XCTAssertTrue(absoluteString.contains("plc_id=&"), "URL should contain empty plc_id")
-    XCTAssertTrue(absoluteString.contains("adkey=b37"), "URL should contain ad key")
-    XCTAssertTrue(absoluteString.contains("debug=emulate"), "URL should contain debug mode")
+  func testAdRequestURLCarriesOptionsAndCustomParameters() throws {
+    // Given
+    let tag = Tag(
+      type: .native,
+      tag: "tag355022",
+      key: "b37",
+      plcId: "181905075",
+      options: [
+        .deliveryMethod(.banner),
+        .impBannerSize((width: 300, height: 250)),
+        .noSession(true),
+        .custom(["persona": "vip"]),
+      ],
+      customParameters: ["_bp_connector_url": "ted-baker-london"]
+    )
+    let model = try XCTUnwrap(tag.model as? NativeTag, "Tag model should be NativeTag")
+
+    // When
+    let url = try model.adRequestURL
+
+    // Then
+    XCTAssertEqual(queryValue("_plc_id", in: url), "181905075")
+    XCTAssertEqual(
+      queryValue("delivery_method", in: url),
+      "banner",
+      "Option values should not be quoted for a URL"
+    )
+    XCTAssertEqual(queryValue("_imp_banner_size", in: url), "300x250")
+    XCTAssertEqual(queryValue("no_session", in: url), "true")
+    XCTAssertEqual(queryValue("persona", in: url), "vip", "Custom options should be sent")
+    XCTAssertEqual(
+      queryValue("_bp_connector_url", in: url),
+      "ted-baker-london",
+      "Custom parameters should be sent"
+    )
   }
 
   func testTagLoadingCompletesSuccessfully() async throws {
@@ -117,14 +149,13 @@ final class RevJetSDKNativeTagTests: XCTestCase {
   @MainActor
   func testOnBeforeLoadCallbackIsSent() async throws {
     // Given
+    let tag = try XCTUnwrapAsync(tag, "Tag should be initialized")
     let expectation = expectation(description: "onBeforeLoad callback is sent")
+    expectation.assertForOverFulfill = false
 
     // When
-    nativeTagModel?.load()
-
-    nativeTagModel?.onBeforeLoad = {
-      expectation.fulfill()
-    }
+    tag.onBeforeLoad = { expectation.fulfill() }
+    tag.reload()
 
     // Then
     await fulfillment(of: [expectation], timeout: timeout)
@@ -133,20 +164,19 @@ final class RevJetSDKNativeTagTests: XCTestCase {
   @MainActor
   func testOnLoadCallbackIsSent() async throws {
     // Given
+    let tag = try XCTUnwrapAsync(tag, "Tag should be initialized")
     let expectation = expectation(description: "OnLoad callback is sent")
+    expectation.assertForOverFulfill = false
 
     // When
-    nativeTagModel?.onLoad = {
-      expectation.fulfill()
-    }
-
-    await nativeTagModel?.fetchTagData()
+    tag.onLoad = { expectation.fulfill() }
+    tag.reload()
 
     // Then
     await fulfillment(of: [expectation], timeout: timeout)
   }
 
-  func testClickURLIsPresent() async throws {
+  func testTagResponseCarriesClickLink() async throws {
     // Given
     let nativeTagModel = try XCTUnwrapAsync(
       nativeTagModel,
@@ -154,33 +184,59 @@ final class RevJetSDKNativeTagTests: XCTestCase {
     )
 
     // When
-    let clickURL = nativeTagModel.clickURL
+    let response = try XCTUnwrapAsync(nativeTagModel.tagResponse, "Tag response should be decoded")
 
     // Then
-    XCTAssertNotNil(clickURL, "Native Tag should have a clickURL")
+    XCTAssertFalse(
+      response.link.absoluteString.isEmpty,
+      "Native Tag response should carry a link to follow on click"
+    )
   }
 
   @MainActor
   func testTrackingEventsAreSent() async throws {
     // Given
+    let tag = try XCTUnwrapAsync(tag, "Tag should be initialized")
     let expectation = expectation(description: "Tracking event sent")
-    var fulfilled = false
+    expectation.assertForOverFulfill = false
 
     // When
-    nativeTagModel?.onTrackingEvent = { _ in
-      if !fulfilled {
-        expectation.fulfill()
-        fulfilled = true
-      }
-    }
-
-    nativeTagModel?.load()
+    tag.onTrackingEvent = { _ in expectation.fulfill() }
+    tag.reload()
 
     // Then
     await fulfillment(of: [expectation], timeout: timeout)
   }
 
+  @MainActor
+  func testTagStateIsPublishedOnTheMainThread() async throws {
+    // Given
+    let tag = try XCTUnwrapAsync(tag, "Tag should be initialized")
+    let onMainThread = expectation(description: "Load is reported on the main thread")
+    onMainThread.assertForOverFulfill = false
+
+    // When
+    tag.onLoad = {
+      if Thread.isMainThread { onMainThread.fulfill() }
+    }
+    tag.reload()
+
+    // Then
+    await fulfillment(of: [onMainThread], timeout: timeout)
+    XCTAssertNotNil(
+      nativeTagModel?.tagResponse,
+      "The response must survive the state reset that starts a load"
+    )
+  }
+
   // MARK: - Helper Methods
+
+  private func queryValue(_ name: String, in url: URL) -> String? {
+    URLComponents(url: url, resolvingAgainstBaseURL: false)?
+      .queryItems?
+      .first(where: { $0.name == name })?
+      .value
+  }
 
   /// Asserts that the provided data can be decoded into PersonalizationData structure
   private func assertCanDecodePersonalizationData(from data: Data) async {

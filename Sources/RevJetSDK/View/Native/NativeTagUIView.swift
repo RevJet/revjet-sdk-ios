@@ -41,6 +41,7 @@ package class NativeTagUIView: UIView, TagUIViewProtocol {
     super.init(frame: .zero)
     setupViews()
     setupBindings()
+    setupExposureTracking()
     loadAd()
   }
 
@@ -115,9 +116,24 @@ package class NativeTagUIView: UIView, TagUIViewProtocol {
       .receive(on: DispatchQueue.main)
       .filter { $0 }
       .sink { [weak self] _ in
-        self?.exposureTracker?.startTracking()
+        self?.startExposureTrackingIfPossible()
       }
       .store(in: &cancellables)
+  }
+
+  package override func didMoveToWindow() {
+    super.didMoveToWindow()
+
+    startExposureTrackingIfPossible()
+  }
+
+  /// Starts visibility tracking once the ad is loaded and the view has a window
+  ///
+  /// - Note: The tracker needs a window to find the enclosing scroll view.
+  private func startExposureTrackingIfPossible() {
+    guard model.isLoaded, window != nil else { return }
+
+    exposureTracker?.startTracking()
   }
 
   /// Handles user taps on the ad content
@@ -140,28 +156,39 @@ package class NativeTagUIView: UIView, TagUIViewProtocol {
   private func setupTapGesture(onView targetView: UIView) {
     let tapGesture = UITapGestureRecognizer(
       target: self,
-      action: nil
+      action: #selector(handleClick(_:))
     )
     tapGesture.delegate = self
+    // The ad's own controls keep receiving the touch
+    tapGesture.cancelsTouchesInView = false
     targetView.addGestureRecognizer(tapGesture)
   }
 
   /// Configures view visibility tracking
+  ///
+  /// Tracks the delegate's ad content, or the view itself when the ad is rendered
+  /// elsewhere, as SwiftUI's `withNativeTagContent(_:)` does.
   package func setupExposureTracking() {
-    guard let adContent else { return }
-
-    exposureTracker = ExposureTracker(
-      view: adContent,
+    let tracker = ExposureTracker(
+      view: adContent ?? self,
       period: 1
     ) { [weak self] exposureData in
       self?.model.updateExposure(exposureData)
     }
+
+    exposureTracker = tracker
+
+    // The ad may already be loaded when the content view replaces this tracker
+    startExposureTrackingIfPossible()
   }
 }
 
 extension NativeTagUIView: UIGestureRecognizerDelegate {
-  package func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-    handleClick(gestureRecognizer as! UITapGestureRecognizer)
-    return false
+  /// Leaves the ad's own gestures, and the enclosing scroll view, working
+  package func gestureRecognizer(
+    _ gestureRecognizer: UIGestureRecognizer,
+    shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+  ) -> Bool {
+    return true
   }
 }

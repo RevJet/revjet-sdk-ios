@@ -75,6 +75,22 @@ final public class Tag: NSObject, ObservableObject {
   /// A closure that is called when the tag is closed, either by the user or programmatically.
   package var onClose: (() -> Void)?
 
+  /// Event handlers of the presenting view, invoked after the handlers above
+  package var viewHandlers = ViewHandlers()
+
+  /// Event handlers installed by a `RevJetTagView`, kept apart from the app's own handlers
+  /// so that neither can overwrite the other.
+  package struct ViewHandlers {
+    package var onBeforeLoad: (() -> Void)?
+    package var onLoad: (() -> Void)?
+    package var onClick: ((URL) -> Void)?
+    package var onTrackingEvent: (([String: Any]) -> Void)?
+    package var onError: ((Error) -> Void)?
+    package var onClose: (() -> Void)?
+
+    package init() {}
+  }
+
   // MARK: - Private Properties
 
   /// A set of cancellables used to manage Combine subscriptions.
@@ -89,11 +105,12 @@ final public class Tag: NSObject, ObservableObject {
   ///
   /// - Parameters:
   ///   - type: The tag type (.native or .webBased)
-  ///   - id: Unique identifier of the tag
+  ///   - tag: Unique identifier of the tag
   ///   - key: Associated key
   ///   - plcId: Optional placement identifier
   ///   - isScrollEnabled: Option to enable scrolling in web-based ads. Defaults to `false`.
   ///   - updateDynamicHeight: Determines if the tag should attempt to automatically adjust its height
+  ///   - reloadsOnReachable: Determines if the tag should reload once the network is available again
   ///   - debugMode: Optional debug flag to exclude test runs from analytics
   ///   - options: Configuration options
   ///   - customParameters: Additional custom parameters
@@ -154,6 +171,7 @@ final public class Tag: NSObject, ObservableObject {
   private func bindModelEvents() {
     func bind<T>(_ keyPath: WritableKeyPath<Tag, T>, to publisher: Published<T>.Publisher) {
       publisher
+        .receive(on: DispatchQueue.main)
         .sink { [weak self] newValue in
           self?[keyPath: keyPath] = newValue
         }
@@ -171,12 +189,35 @@ final public class Tag: NSObject, ObservableObject {
       bind(\.responsiveHeight, to: webBasedTag.$responsiveHeight)
     }
 
-    model.onBeforeLoad = onBeforeLoad
-    model.onLoad = onLoad
-    model.onClick = onClick
-    model.onTrackingEvent = onTrackingEvent
-    model.onError = onError
-    model.onClose = onClose
+    model.onBeforeLoad = { [weak self] in
+      self?.onBeforeLoad?()
+      self?.viewHandlers.onBeforeLoad?()
+    }
+
+    model.onLoad = { [weak self] in
+      self?.onLoad?()
+      self?.viewHandlers.onLoad?()
+    }
+
+    model.onClick = { [weak self] url in
+      self?.onClick?(url)
+      self?.viewHandlers.onClick?(url)
+    }
+
+    model.onTrackingEvent = { [weak self] event in
+      self?.onTrackingEvent?(event)
+      self?.viewHandlers.onTrackingEvent?(event)
+    }
+
+    model.onError = { [weak self] error in
+      self?.onError?(error)
+      self?.viewHandlers.onError?(error)
+    }
+
+    model.onClose = { [weak self] in
+      self?.onClose?()
+      self?.viewHandlers.onClose?()
+    }
   }
 
   /// Reloads the tag's content.
@@ -195,10 +236,10 @@ final public class Tag: NSObject, ObservableObject {
     onBeforeLoad: (() -> Void)? = nil,
     onLoad: (() -> Void)? = nil
   ) -> Self {
-    model.preload(
-      onBeforeLoad: onBeforeLoad,
-      onLoad: onLoad
-    )
+    if let onBeforeLoad { self.onBeforeLoad = onBeforeLoad }
+    if let onLoad { self.onLoad = onLoad }
+
+    model.preload()
     return self
   }
 

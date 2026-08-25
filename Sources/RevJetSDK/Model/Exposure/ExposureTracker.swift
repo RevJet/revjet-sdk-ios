@@ -37,12 +37,21 @@ package final class ExposureTracker: NSObject {
   /// Subject for debouncing scroll view offset changes
   private let scrollViewOffsetSubject = PassthroughSubject<CGPoint, Never>()
 
+  /// Whether the observers are already installed
+  private var isTracking = false
+
+  /// How often exposure is re-checked, to catch changes that nothing reports
+  private let pollInterval: TimeInterval = 1
+
+  /// Timer driving the periodic re-check
+  private var pollTimer: Timer?
+
   // MARK: - Initialization
 
   /// Creates an exposure tracker for the specified view
   /// - Parameters:
   ///   - view: The view to track exposure for
-  ///   - period: Minimum time interval between updates (default: 1 second)
+  ///   - period: Minimum time interval between updates driven by a change
   ///   - onChange: Closure called with updated exposure data
   init(
     view: UIView,
@@ -57,15 +66,22 @@ package final class ExposureTracker: NSObject {
 
   deinit {
     scrollViewObservation?.invalidate()
+    pollTimer?.invalidate()
     cancellables.removeAll()
   }
 
   // MARK: - Public Interface
 
   /// Starts tracking the view's exposure
+  ///
+  /// - Note: Repeated calls are ignored.
   func startTracking() {
+    guard !isTracking else { return }
+    isTracking = true
+
     setupObservers()
     detectScrollView()
+    startPolling()
   }
 
   // MARK: - Private Methods
@@ -74,18 +90,58 @@ package final class ExposureTracker: NSObject {
   private func setupObservers() {
     guard let view = trackedView else { return }
 
-    // Combine view bounds changes and app activation events
-    Publishers.Merge(
-      view.publisher(for: \.bounds).map { _ in () },
-      NotificationCenter.default.publisher(
-        for: UIApplication.didBecomeActiveNotification
-      ).map { _ in () }
-    )
-    .debounce(for: .seconds(updatePeriod), scheduler: RunLoop.main)
-    .sink { [weak self] _ in
+    view.publisher(for: \.bounds)
+      .map { _ in () }
+      .debounce(for: .seconds(updatePeriod), scheduler: RunLoop.main)
+      .sink { [weak self] _ in
+        self?.checkExposure()
+      }
+      .store(in: &cancellables)
+
+    NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+      .sink { [weak self] _ in
+        self?.resume()
+      }
+      .store(in: &cancellables)
+
+    NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
+      .sink { [weak self] _ in
+        self?.suspend()
+      }
+      .store(in: &cancellables)
+  }
+
+  /// Re-checks exposure on a timer
+  ///
+  /// - Note: A view can stop being visible without changing its own bounds or offset, by being
+  ///   covered or by an ancestor moving, and neither is observable from here.
+  private func startPolling() {
+    guard pollTimer == nil else { return }
+
+    let timer = Timer.scheduledTimer(
+      withTimeInterval: pollInterval,
+      repeats: true
+    ) { [weak self] _ in
       self?.checkExposure()
     }
-    .store(in: &cancellables)
+    RunLoop.main.add(timer, forMode: .common)
+    pollTimer = timer
+  }
+
+  /// Reports the view as no longer exposed while the app is not active
+  private func suspend() {
+    pollTimer?.invalidate()
+    pollTimer = nil
+
+    onChange(.zero)
+  }
+
+  /// Resumes tracking after the app becomes active again
+  private func resume() {
+    guard isTracking else { return }
+
+    startPolling()
+    checkExposure()
   }
 
   /// Detects if the tracked view is inside a scroll view hierarchy
