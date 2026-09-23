@@ -2,8 +2,6 @@
 //  RevJetTagView+MountAdView.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 09.04.2025.
-//
 
 import UIKit
 
@@ -11,31 +9,25 @@ extension RevJetTagView {
 
   // MARK: - Public Interface
 
-  /// Defines the layout constraint options for positioning the ad view
+  /// Where the ad view is placed in its superview
   public enum ConstraintPreset {
-    /// Fills the entire superview with optional padding
-    /// - Parameter padding: Insets from superview edges (default: .zero)
     case fillSuperview(padding: UIEdgeInsets = .zero)
 
-    /// Anchors to the top of superview with optional padding
-    /// - Parameter padding: Insets from superview edges (default: .zero)
+    /// Along the top edge, as tall as the creative asks for with `updateDynamicHeight`
     case top(padding: UIEdgeInsets = .zero)
 
-    /// Anchors to the bottom of superview with optional padding
-    /// - Parameter padding: Insets from superview edges (default: .zero)
+    /// Along the bottom edge, as tall as the creative asks for with `updateDynamicHeight`
     case bottom(padding: UIEdgeInsets = .zero)
 
-    /// Custom constraints provided by the developer
-    /// - Note: Dynamic height is not supported with custom constraints
-    /// - Parameter constraints: Array of NSLayoutConstraint to activate
+    /// Constraints of your own, activated once the view is in the superview
+    ///
+    /// - Note: The view does not follow the height the creative asks for.
     case custom([NSLayoutConstraint])
   }
 
-  /// Mounts the ad view in the specified superview using the given layout preset
-  /// - Parameters:
-  ///   - superview: The parent view to contain this ad view
-  ///   - preset: The layout configuration to apply
-  /// - Note: For dynamic height ads, use .top or .bottom presets
+  /// Adds the ad view to the superview, placed by the preset.
+  ///
+  /// - Note: Only `.top` and `.bottom` follow the height the creative asks for.
   public func mountAdView(
     in superview: UIView,
     preset: ConstraintPreset
@@ -44,7 +36,6 @@ extension RevJetTagView {
 
     switch preset {
     case .custom(let constraints):
-      // Directly activate user-provided constraints
       NSLayoutConstraint.activate(constraints)
 
     case .fillSuperview(let padding):
@@ -83,23 +74,19 @@ extension RevJetTagView {
 
   // MARK: - Private Implementation
 
-  /// Stores constraints needed for dynamic height adjustment
   private struct DynamicConstraints {
-    /// The flexible constraint (bottom for .top, top for .bottom preset)
+    /// The edge away from the anchored one: bottom for `.top`, top for `.bottom`
     var flexibleConstraint: NSLayoutConstraint
-    /// The height constraint that gets adjusted dynamically
     var heightConstraint: NSLayoutConstraint
   }
 
   // MARK: - Constraint Setup
 
-  /// Prepares the view for Auto Layout
   private func prepareForAutoLayout(in superview: UIView) {
     superview.addSubview(self)
     translatesAutoresizingMaskIntoConstraints = false
   }
 
-  /// Activates common leading/trailing constraints with padding
   private func activateCommonConstraints(in superview: UIView, padding: UIEdgeInsets) {
     NSLayoutConstraint.activate(
       [
@@ -117,7 +104,6 @@ extension RevJetTagView {
 
   // MARK: - Preset Configurations
 
-  /// Sets up fillSuperview constraints
   private func activateFillSuperviewConstraints(
     padding: UIEdgeInsets,
     superview: UIView
@@ -136,7 +122,6 @@ extension RevJetTagView {
     )
   }
 
-  /// Sets up top-anchored constraints
   private func setupTopConstraints(
     padding: UIEdgeInsets,
     superview: UIView
@@ -163,7 +148,6 @@ extension RevJetTagView {
     )
   }
 
-  /// Sets up bottom-anchored constraints
   private func setupBottomConstraints(
     padding: UIEdgeInsets,
     superview: UIView
@@ -192,7 +176,6 @@ extension RevJetTagView {
 
   // MARK: - Dynamic Height Handling
 
-  /// Configures dynamic height observation
   private func setupDynamicHeight(using constraints: DynamicConstraints) {
     guard tagModel.updateDynamicHeight else { return }
 
@@ -200,13 +183,11 @@ extension RevJetTagView {
     observeHeightChanges(using: constraints)
   }
 
-  /// Sets up the initial state of the height constraint
   private func configureInitialHeightConstraint(_ constraint: NSLayoutConstraint) {
     constraint.priority = .defaultLow
     constraint.isActive = false
   }
 
-  /// Observes height changes from the tag model
   private func observeHeightChanges(using constraints: DynamicConstraints) {
     tagModel.$responsiveHeight
       .compactMap { $0 }
@@ -218,7 +199,7 @@ extension RevJetTagView {
       .store(in: &cancellables)
   }
 
-  /// Handles height updates from the tag model
+  /// A height of zero leaves the view to its content
   private func handleHeightChange(
     _ height: CGFloat,
     using constraints: DynamicConstraints
@@ -231,7 +212,6 @@ extension RevJetTagView {
     superview?.layoutIfNeeded()
   }
 
-  /// Activates fixed height mode
   private func activateFixedHeight(
     _ height: CGFloat,
     using constraints: DynamicConstraints
@@ -244,7 +224,6 @@ extension RevJetTagView {
     constraints.flexibleConstraint.isActive = false
   }
 
-  /// Activates flexible constraints mode
   private func activateFlexibleConstraints(using constraints: DynamicConstraints) {
     constraints.flexibleConstraint.priority = .defaultHigh
     constraints.flexibleConstraint.isActive = true

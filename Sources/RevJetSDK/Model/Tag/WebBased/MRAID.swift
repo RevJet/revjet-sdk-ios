@@ -2,17 +2,12 @@
 //  MRAID.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 03.03.2025.
-//
 
 import Foundation
 
-/// The `MRAID` struct provides functionality to manage MRAID (Mobile Rich Media Ad Interface Definitions) compliance
-/// for mobile ad SDKs. It includes definitions for view states, placement types, and a JavaScript script that
-/// initializes the MRAID environment and handles ad interactions.
+/// The MRAID 3.0 container a web-based ad runs in
 package struct MRAID {
 
-  /// Represents the possible states of an MRAID ad view.
   package enum ViewState: String {
     /// The ad is currently loading its content.
     case loading
@@ -24,7 +19,6 @@ package struct MRAID {
     case hidden
   }
 
-  /// Represents the placement type of an MRAID ad.
   package enum PlacementType: String {
     /// The ad is displayed inline within the content of the app.
     case inline
@@ -32,8 +26,7 @@ package struct MRAID {
     case interstitial
   }
 
-  /// A static JavaScript script that initializes the MRAID environment and provides the necessary API
-  /// for MRAID-compliant ad interactions.
+  /// `window.MRAID_ENV` and `window.mraid`, injected before the ad document runs
   static var script: String {
     """
     /* MRAID */
@@ -483,14 +476,15 @@ package struct MRAID {
             },
 
             /**
-             * `occlusionRectangles` is not implemented as it is not needed at this time
+             * `occlusionRectangles` is always null: occlusion is taken out of `visibleRectangle`
+             * instead, which MRAID 3.0 permits
              * @private
              */
             _notifyExposureChangeEvent: function(properties) {
                 const { exposedPercentage, visibleRectangle, occlusionRectangles } = properties;
                 lastExposureData = { exposedPercentage, visibleRectangle, occlusionRectangles };
 
-                logDebug(`🟢 Host fired a exposure change event, exposedPercentage: ${exposedPercentage}, visibleRectangle: ${JSON.stringify(visibleRectangle)}, occlusionRectangles: ${JSON.stringify(occlusionRectangles)}`);
+                logDebug(`🟢 Host fired an exposure change event, exposedPercentage: ${exposedPercentage}, visibleRectangle: ${JSON.stringify(visibleRectangle)}, occlusionRectangles: ${JSON.stringify(occlusionRectangles)}`);
                 broadcastEvent(EVENTS.EXPOSURECHANGE, exposedPercentage, visibleRectangle, occlusionRectangles);
 
                 // MRAID does not define a threshold for what counts as viewable
@@ -509,7 +503,7 @@ package struct MRAID {
         };
     })();
 
-    // Call onMRAIDInit when script is loaded
+    // Tells the SDK that `window.mraid` is in place
     window.webkit.messageHandlers.\(WebBasedTagEvent.onMRAIDInit.rawValue).postMessage({});
     """
   }

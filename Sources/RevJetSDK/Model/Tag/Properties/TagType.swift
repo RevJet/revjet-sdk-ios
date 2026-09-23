@@ -2,18 +2,13 @@
 //  TagType.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 24.02.2025.
-//
 
 import Foundation
 
-/// Defines the types of advertising tags supported by the RevJet SDK.
-///
-/// Use these types when initializing tags to specify their behavior and rendering.
 @objc public enum TagType: Int {
-  /// A native advertising tag that renders using native UI components.
+  /// The application renders the ad itself, from a `NativeTagResponse`.
   case native
 
-  /// A web-based advertising tag that renders HTML content in a web view.
+  /// The ad renders itself in a web view, and can use MRAID 3.0.
   case webBased
 }

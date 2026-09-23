@@ -2,14 +2,11 @@
 //  XCTestCase.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 29.04.2025.
-//
 
 import XCTest
 
 // MARK: - XCTest Helpers
 extension XCTestCase {
-  /// Async version of XCTUnwrap that works with async expressions
   func XCTUnwrapAsync<T>(
     _ expression: @autoclosure () throws -> T?,
     _ message: @autoclosure () -> String = "",

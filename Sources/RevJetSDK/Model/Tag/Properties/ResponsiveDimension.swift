@@ -2,13 +2,10 @@
 //  ResponsiveDimension.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 06.02.2025.
-//
 
 import Foundation
 
-/// Represents the responsive dimension options for ad tags.
-/// This enum defines how the dimensions of an ad are determined or adjusted based on the available space or content.
+/// How an ad's width or height is determined.
 public enum ResponsiveDimension: String {
   /// The ad has fixed dimensions. The width and height are predefined and do not change regardless of the container or screen size.
   case fixed

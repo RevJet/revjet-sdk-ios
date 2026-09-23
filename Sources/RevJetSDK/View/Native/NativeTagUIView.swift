@@ -2,26 +2,21 @@
 //  NativeTagUIView.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 18.03.2025.
-//
 
 import Combine
 import UIKit
 
-/// Displays native tag ads with image content and click handling
+/// Hosts the view the application renders a native ad with, and reports its taps and exposure
 package class NativeTagUIView: UIView, TagUIViewProtocol {
   // MARK: - Properties
 
-  /// The native tag model providing content and behavior
   package let model: NativeTag
 
-  /// Combine subscriptions for reactive bindings
   package var cancellables = Set<AnyCancellable>()
 
-  /// Container for the tag's view content
+  /// The view the application rendered the ad with
   private var adContent: UIView?
 
-  /// Loading indicator shown during content fetch
   package let activityIndicator: UIActivityIndicatorView = {
     let indicator = UIActivityIndicatorView(style: .medium)
     indicator.hidesWhenStopped = true
@@ -29,13 +24,10 @@ package class NativeTagUIView: UIView, TagUIViewProtocol {
     return indicator
   }()
 
-  /// Tracks view visibility for impression reporting
   package var exposureTracker: ExposureTracker?
 
   // MARK: - Initialization
 
-  /// Creates a new native tag view
-  /// - Parameter tagModel: The content model to display
   required package init(tagModel: NativeTag) {
     self.model = tagModel
     super.init(frame: .zero)
@@ -52,12 +44,6 @@ package class NativeTagUIView: UIView, TagUIViewProtocol {
 
   // MARK: - Setup
 
-  /// Configures the initial view hierarchy and constraints for the native ad container.
-  ///
-  /// This method:
-  /// - Adds and centers the activity indicator
-  /// - Sets up the basic view structure
-  /// - Should only be called once during initialization
   package func setupViews() {
     addSubview(activityIndicator)
 
@@ -67,18 +53,7 @@ package class NativeTagUIView: UIView, TagUIViewProtocol {
     ])
   }
 
-  /// Inserts a custom view into the native ad container and sets up proper constraints.
-  ///
-  /// - Parameter view: The view to be inserted as the ad content
-  ///
-  /// This method:
-  /// 1. Stops any active loading indicator
-  /// 2. Removes any existing ad content
-  /// 3. Adds the new view with full-size constraints
-  /// 4. Sets up exposure tracking for the new content
-  ///
-  /// - Note: The inserted view will be constrained to match the container's bounds
-  /// - Important: This replaces any previously displayed content
+  /// Shows the view in place of any before it, filling this one
   package func insertToContainer(_ view: UIView) {
     activityIndicator.stopAnimating()
     adContent?.removeFromSuperview()
@@ -100,10 +75,8 @@ package class NativeTagUIView: UIView, TagUIViewProtocol {
 
   // MARK: - State Observation with Combine
 
-  /// Sets up reactive model bindings
   package func setupBindings() {
 
-    // Loading state updates
     model.$isLoading
       .receive(on: DispatchQueue.main)
       .sink { [weak self] in
@@ -111,7 +84,6 @@ package class NativeTagUIView: UIView, TagUIViewProtocol {
       }
       .store(in: &cancellables)
 
-    // Start tracking when loaded
     model.$isLoaded
       .receive(on: DispatchQueue.main)
       .filter { $0 }
@@ -136,7 +108,6 @@ package class NativeTagUIView: UIView, TagUIViewProtocol {
     exposureTracker?.startTracking()
   }
 
-  /// Handles user taps on the ad content
   @objc private func handleClick(_ gesture: UITapGestureRecognizer) {
     let location = gesture.location(in: self)
     model.handleClick(
@@ -145,14 +116,12 @@ package class NativeTagUIView: UIView, TagUIViewProtocol {
     )
   }
 
-  /// Initiates ad content loading if needed
   package func loadAd() {
     if !model.isLoaded, !model.isLoading {
       model.load()
     }
   }
 
-  /// Sets up tap gesture for user interaction
   private func setupTapGesture(onView targetView: UIView) {
     let tapGesture = UITapGestureRecognizer(
       target: self,
@@ -164,8 +133,6 @@ package class NativeTagUIView: UIView, TagUIViewProtocol {
     targetView.addGestureRecognizer(tapGesture)
   }
 
-  /// Configures view visibility tracking
-  ///
   /// Tracks the delegate's ad content, or the view itself when the ad is rendered
   /// elsewhere, as SwiftUI's `withNativeTagContent(_:)` does.
   package func setupExposureTracking() {

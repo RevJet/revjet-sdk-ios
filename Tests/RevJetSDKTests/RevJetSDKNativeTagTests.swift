@@ -2,8 +2,6 @@
 //  RevJetSDKNativeTagTests.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 17.04.2025.
-//
 
 import XCTest
 
@@ -23,7 +21,6 @@ final class RevJetSDKNativeTagTests: XCTestCase {
   override func setUp() async throws {
     try await super.setUp()
 
-    // Initialize tag with test configuration
     tag = Tag(
       type: .native,
       tag: "tag355022",
@@ -33,7 +30,6 @@ final class RevJetSDKNativeTagTests: XCTestCase {
       options: []
     )
 
-    // Pre-fetch tag data to prepare for tests
     await nativeTagModel?.fetchTagData()
   }
 
@@ -206,6 +202,81 @@ final class RevJetSDKNativeTagTests: XCTestCase {
 
     // Then
     await fulfillment(of: [expectation], timeout: timeout)
+  }
+
+  @MainActor
+  func testASecondAdReportsItsOwnViewability() async throws {
+    // Given
+    let tag = try XCTUnwrapAsync(tag, "Tag should be initialized")
+    let model = try XCTUnwrapAsync(nativeTagModel, "Tag model should be NativeTag")
+    var seen: [String] = []
+    tag.onTrackingEvent = { event in
+      if let type = event["type"] as? String { seen.append(type) }
+    }
+
+    // When the first ad has been on screen long enough to be viewable
+    model.updateExposure(ExposureData(exposedPercentage: 100))
+    try await waitForCondition(timeout: timeout) { seen.contains("ad_viewable") }
+
+    // and another replaces it while it is still on screen
+    seen.removeAll()
+    tag.reload()
+    try await waitForCondition(timeout: timeout) { seen.contains("ad_loaded") }
+    model.updateExposure(ExposureData(exposedPercentage: 100))
+
+    // Then
+    try await waitForCondition(timeout: timeout) { seen.contains("ad_viewable") }
+    XCTAssertTrue(seen.contains("ad_viewable"), "The ad shown after a reload should be viewable too: \(seen)")
+  }
+
+  @MainActor
+  func testTheLoadHasSettledWhenTheApplicationHearsOfIt() async throws {
+    // Given
+    let tag = try XCTUnwrapAsync(tag, "Tag should be initialized")
+    let loaded = expectation(description: "onLoad")
+    var stateDuringOnLoad: (isLoaded: Bool, isLoading: Bool)?
+    tag.onLoad = {
+      stateDuringOnLoad = (tag.isLoaded, tag.isLoading)
+      loaded.fulfill()
+    }
+
+    // When
+    tag.reload()
+
+    // Then
+    await fulfillment(of: [loaded], timeout: timeout)
+    XCTAssertEqual(
+      stateDuringOnLoad?.isLoaded,
+      true,
+      "An application reading the state from onLoad should see it settled"
+    )
+    XCTAssertEqual(
+      stateDuringOnLoad?.isLoading,
+      false,
+      "An application reading the state from onLoad should see it settled"
+    )
+  }
+
+  @MainActor
+  func testTheNetworkComingBackLeavesALoadUnderWayAlone() async throws {
+    // Given
+    let tag = try XCTUnwrapAsync(tag, "Tag should be initialized")
+    let model = try XCTUnwrapAsync(nativeTagModel, "Tag model should be NativeTag")
+    var requests = 0
+    var loads = 0
+    tag.onBeforeLoad = {
+      requests += 1
+      // When the network comes back while the request is on its way
+      if requests == 1 { model.reachabilityDidChange(isReachable: true) }
+    }
+    tag.onLoad = { loads += 1 }
+
+    tag.reload()
+
+    // Then
+    try await waitForCondition(timeout: timeout) { loads == 1 }
+    try await Task.sleep(nanoseconds: 1_000_000_000)
+    XCTAssertEqual(requests, 1, "The ad on its way should not be requested again")
   }
 
   @MainActor

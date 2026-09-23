@@ -10,9 +10,27 @@ import Foundation
 /// Creative JavaScript chooses the URL of a click, so the SDK refuses to reach anything that is not
 /// publicly routable. Hosts are resolved rather than compared as text, which also covers the
 /// alternative numeric forms of an address, such as `127.1` or `2130706433`.
+///
+/// A click can also lead outside the web — the App Store, a deep link, a phone number — where the
+/// SDK requests nothing and hands the URL to the application.
 package enum RequestDestination {
 
   private static let allowedSchemes: Set<String> = ["http", "https"]
+
+  /// Schemes that are never where a click leads
+  private static let refusedSchemes: Set<String> = ["javascript", "file", "data", "blob", "about"]
+
+  /// Whether the URL is on the web, where the SDK requests it rather than handing it over
+  package static func isWeb(_ url: URL) -> Bool {
+    allowedSchemes.contains(url.scheme?.lowercased() ?? "")
+  }
+
+  /// Whether a URL outside the web is somewhere a click may lead, and so may be handed over
+  package static func isDestination(_ url: URL) -> Bool {
+    guard let scheme = url.scheme?.lowercased(), !scheme.isEmpty else { return false }
+
+    return !refusedSchemes.contains(scheme)
+  }
 
   /// Whether a request may be sent to the URL
   package static func isAllowed(_ url: URL) -> Bool {
@@ -132,11 +150,13 @@ package enum RequestDestination {
 
 /// Stops a redirect chain from reaching a destination the SDK must not request
 ///
-/// - Note: The chain is chosen by whoever answers the request, so every hop is checked.
+/// - Note: The chain is chosen by whoever answers the request, so every hop is checked. A hop that
+///   leaves the web ends the chain there, without being requested.
 package final class RedirectValidator: NSObject, URLSessionTaskDelegate {
 
   private let lock = NSLock()
   private var blocked: URL?
+  private var outsideTheWeb: URL?
 
   /// The destination the chain was stopped at, if any
   package var blockedURL: URL? {
@@ -146,6 +166,14 @@ package final class RedirectValidator: NSObject, URLSessionTaskDelegate {
     return blocked
   }
 
+  /// Where the chain left the web, if it did: the click's destination
+  package var destinationOutsideTheWeb: URL? {
+    lock.lock()
+    defer { lock.unlock() }
+
+    return outsideTheWeb
+  }
+
   package func urlSession(
     _ session: URLSession,
     task: URLSessionTask,
@@ -153,6 +181,16 @@ package final class RedirectValidator: NSObject, URLSessionTaskDelegate {
     newRequest request: URLRequest,
     completionHandler: @escaping (URLRequest?) -> Void
   ) {
+    if let url = request.url, !RequestDestination.isWeb(url), RequestDestination.isDestination(url) {
+      lock.lock()
+      outsideTheWeb = url
+      lock.unlock()
+
+      logDebug("🟢 A redirect leaves the web for \(url.absoluteString)")
+      completionHandler(nil)
+      return
+    }
+
     guard let url = request.url, RequestDestination.isAllowed(url) else {
       lock.lock()
       blocked = request.url

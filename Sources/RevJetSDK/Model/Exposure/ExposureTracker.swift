@@ -2,60 +2,51 @@
 //  ExposureTracker.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 17.03.2025.
-//
 
 import Combine
 import UIKit
 
-/// Tracks a view's visibility/exposure on screen and reports changes.
+/// Reports a view's exposure whenever it may have changed.
+///
+/// - Note: The same exposure can be reported again, it is for the receiver to compare.
 package final class ExposureTracker: NSObject {
 
   // MARK: - Properties
 
-  /// The view whose exposure is being tracked
   private weak var trackedView: UIView?
 
-  /// The nearest scroll view ancestor of the tracked view (if any)
   private weak var scrollView: UIScrollView?
 
-  /// Callback invoked when exposure data is updated
   private var onChange: (ExposureData) -> Void
 
-  /// Combine subscriptions storage
   private var cancellables = Set<AnyCancellable>()
 
-  /// Minimum time interval between exposure updates
+  /// Minimum time between the checks a layout or scroll change triggers
   private let updatePeriod: TimeInterval
 
-  /// Tracks scroll view content offset changes
   private var scrollViewObservation: NSKeyValueObservation?
 
-  /// Last recorded content offset (used to detect significant changes)
   private var lastContentOffset: CGPoint = .zero
 
-  /// Subject for debouncing scroll view offset changes
   private let scrollViewOffsetSubject = PassthroughSubject<CGPoint, Never>()
 
   /// Whether the observers are already installed
   private var isTracking = false
 
   /// How often exposure is re-checked, to catch changes that nothing reports
-  private let pollInterval: TimeInterval = 1
+  ///
+  /// - Note: MRAID 3.0 §4.1.1 asks for a change to reach the creative within 200 ms, and for a poll
+  ///   at least five times a second. A change can wait a whole period and then travel to the
+  ///   creative, so the period is half the allowance rather than all of it.
+  private let pollInterval: TimeInterval = 0.1
 
-  /// Timer driving the periodic re-check
   private var pollTimer: Timer?
 
   // MARK: - Initialization
 
-  /// Creates an exposure tracker for the specified view
-  /// - Parameters:
-  ///   - view: The view to track exposure for
-  ///   - period: Minimum time interval between updates driven by a change
-  ///   - onChange: Closure called with updated exposure data
   init(
     view: UIView,
-    period: TimeInterval = 0.2,
+    period: TimeInterval = 0.1,
     onChange: @escaping (ExposureData) -> Void
   ) {
     self.trackedView = view
@@ -72,8 +63,6 @@ package final class ExposureTracker: NSObject {
 
   // MARK: - Public Interface
 
-  /// Starts tracking the view's exposure
-  ///
   /// - Note: Repeated calls are ignored.
   func startTracking() {
     guard !isTracking else { return }
@@ -86,13 +75,12 @@ package final class ExposureTracker: NSObject {
 
   // MARK: - Private Methods
 
-  /// Sets up observers for view bounds changes and app state changes
   private func setupObservers() {
     guard let view = trackedView else { return }
 
     view.publisher(for: \.bounds)
       .map { _ in () }
-      .debounce(for: .seconds(updatePeriod), scheduler: RunLoop.main)
+      .throttle(for: .seconds(updatePeriod), scheduler: DispatchQueue.main, latest: true)
       .sink { [weak self] _ in
         self?.checkExposure()
       }
@@ -136,7 +124,6 @@ package final class ExposureTracker: NSObject {
     onChange(.zero)
   }
 
-  /// Resumes tracking after the app becomes active again
   private func resume() {
     guard isTracking else { return }
 
@@ -144,11 +131,9 @@ package final class ExposureTracker: NSObject {
     checkExposure()
   }
 
-  /// Detects if the tracked view is inside a scroll view hierarchy
   private func detectScrollView() {
     guard let view = trackedView else { return }
 
-    // Walk up the view hierarchy to find the first scrollable UIScrollView
     var superview = view.superview
     while let candidate = superview {
       if let scrollView = candidate as? UIScrollView, scrollView.isScrollEnabled {
@@ -160,18 +145,15 @@ package final class ExposureTracker: NSObject {
     }
   }
 
-  /// Configures observation of scroll view content offset changes
-  /// - Parameter scrollView: The scroll view to observe
   private func setupScrollViewObservation(_ scrollView: UIScrollView) {
-    // Debounce scroll events to prevent excessive updates
+    // Throttled rather than debounced, so that a scroll is reported while it lasts
     scrollViewOffsetSubject
-      .debounce(for: .seconds(updatePeriod), scheduler: RunLoop.main)
+      .throttle(for: .seconds(updatePeriod), scheduler: DispatchQueue.main, latest: true)
       .sink { [weak self] _ in
         self?.checkExposure()
       }
       .store(in: &cancellables)
 
-    // Observe content offset with minimum change threshold
     scrollViewObservation = scrollView.observe(\.contentOffset, options: [.new]) {
       [weak self] _, change in
       guard
@@ -179,7 +161,6 @@ package final class ExposureTracker: NSObject {
         let newOffset = change.newValue
       else { return }
 
-      // Only trigger for significant changes (>1 point)
       if abs(newOffset.x - self.lastContentOffset.x) > 1 || abs(newOffset.y - self.lastContentOffset.y) > 1 {
         self.lastContentOffset = newOffset
         self.scrollViewOffsetSubject.send(newOffset)
@@ -187,7 +168,6 @@ package final class ExposureTracker: NSObject {
     }
   }
 
-  /// Checks the current exposure of the tracked view and reports changes
   private func checkExposure() {
     guard let view = trackedView else { return }
     onChange(view.calculateExposure())

@@ -2,45 +2,26 @@
 //  RevJetTagView.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 18.03.2025.
-//
 
 import Combine
 import UIKit
 
-/// A custom `UIView` subclass that displays a RevJet tag, either native or web-based.
+/// Shows a tag's ad, and reports its events to a delegate.
 ///
-/// This view is responsible for rendering the appropriate tag type (`native` or `web-based`)
-/// and forwarding events to its delegate or provided closures.
+/// - Note: Creating the view loads the tag, unless it has an ad already or one is on its way.
 public class RevJetTagView: UIView {
   // MARK: - Properties
 
-  /// The underlying view that represents the tag content.
   private let currentView: any TagUIViewProtocol
 
-  /// The model representing the tag's data and lifecycle callbacks.
-  ///
-  /// This object drives the rendering and event logic of the current view.
   package let tagModel: Tag
 
-  /// The delegate object that handles events from the `RevJetTagView`.
-  ///
-  /// Set this property to an object conforming to the `RevJetTagViewDelegate` protocol
-  /// to receive event callbacks such as `onClick`, `onBeforeLoad`, `onLoad`, and `onError`.
   public weak var delegate: RevJetTagViewDelegate?
 
-  /// A set of Combine cancellables used to manage subscriptions.
-  ///
-  /// These are retained for the lifetime of the view to support reactive height and event updates.
   package var cancellables = Set<AnyCancellable>()
 
   // MARK: - Initializers
 
-  /// Initializes a `RevJetTagView` with the specified tag and delegate.
-  ///
-  /// - Parameters:
-  ///   - tag: The `Tag` object that defines the type and content of the tag.
-  ///   - delegate: The delegate object that will receive event callbacks.
   public init(
     tag: Tag,
     delegate: RevJetTagViewDelegate? = nil
@@ -48,7 +29,6 @@ public class RevJetTagView: UIView {
     self.tagModel = tag
     self.delegate = delegate
 
-    // Initialize the appropriate view based on the tag type
     if let nativeTag = tag.model as? NativeTag {
       currentView = NativeTagUIView(tagModel: nativeTag)
     } else if let webViewTag = tag.model as? WebBasedTag {
@@ -59,15 +39,11 @@ public class RevJetTagView: UIView {
 
     super.init(frame: .zero)
 
-    // Set up the view hierarchy
     setupView()
 
-    // Assign event handlers to the tag
     bindEventHandlers()
   }
 
-  /// Initializer required for compatibility with Interface Builder.
-  /// This class does not support initialization from a storyboard or XIB.
   @available(
     *,
     unavailable,
@@ -79,14 +55,11 @@ public class RevJetTagView: UIView {
 
   // MARK: - Private Methods
 
-  /// Sets up the view hierarchy and constraints.
   private func setupView() {
     addSubview(currentView)
 
-    // Enable Auto Layout for the currentView
     currentView.translatesAutoresizingMaskIntoConstraints = false
 
-    // Constrain the currentView to fill the entire bounds of the RevJetTagView
     NSLayoutConstraint.activate([
       currentView.topAnchor.constraint(equalTo: topAnchor),
       currentView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -95,7 +68,6 @@ public class RevJetTagView: UIView {
     ])
   }
 
-  /// Binds the view's event handlers to its tag.
   private func bindEventHandlers() {
     tagModel.viewHandlers.onBeforeLoad = { [weak self] in
       guard let self else { return }

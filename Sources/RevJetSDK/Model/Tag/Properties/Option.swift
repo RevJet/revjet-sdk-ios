@@ -2,27 +2,14 @@
 //  Option.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 24.02.2025.
-//
 
 import Foundation
 
-/// A type-safe enum that represents common literal values such as `String`, `Int`, `Double`, `Bool`.
-///
-/// `OptionValue` is useful when you need to store heterogeneous value types while preserving type safety,
-/// such as when defining dynamic configurations or dictionary-based key-value pairs.
+/// The value of a custom option, written as a literal: `"on"`, `42`, `3.14` or `true`.
 public enum OptionValue: Equatable {
-
-  /// A string value.
   case string(String)
-
-  /// An integer value.
   case int(Int)
-
-  /// A floating-point (double) value.
   case double(Double)
-
-  /// A boolean value.
   case bool(Bool)
 }
 
@@ -32,71 +19,30 @@ extension OptionValue: ExpressibleByStringLiteral,
   ExpressibleByBooleanLiteral
 {
 
-  /// Creates an `OptionValue` from a string literal.
-  ///
-  /// - Parameter value: A string literal.
-  ///
-  /// Example:
-  /// ```swift
-  /// let option: OptionValue = "hello"
-  /// ```
   public init(stringLiteral value: String) {
     self = .string(value)
   }
 
-  /// Creates an `OptionValue` from an integer literal.
-  ///
-  /// - Parameter value: An integer literal.
-  ///
-  /// Example:
-  /// ```swift
-  /// let option: OptionValue = 42
-  /// ```
   public init(integerLiteral value: Int) {
     self = .int(value)
   }
 
-  /// Creates an `OptionValue` from a floating-point literal.
-  ///
-  /// - Parameter value: A floating-point (double) literal.
-  ///
-  /// Example:
-  /// ```swift
-  /// let option: OptionValue = 3.14
-  /// ```
   public init(floatLiteral value: Double) {
     self = .double(value)
   }
 
-  /// Creates an `OptionValue` from a boolean literal.
-  ///
-  /// - Parameter value: A boolean literal.
-  ///
-  /// Example:
-  /// ```swift
-  /// let option: OptionValue = true
-  /// ```
   public init(booleanLiteral value: Bool) {
     self = .bool(value)
   }
 
-  /// Creates an `OptionValue` from a `Float32` literal by converting it to `Double`.
-  ///
-  /// - Parameter value: A `Float32` literal.
   public init(float32Literal value: Float32) {
     self = .double(Double(value))
   }
 
-  /// Creates an `OptionValue` from a `Float64` literal by converting it to `Double`.
-  ///
-  /// - Parameter value: A `Float64` literal.
   public init(float64Literal value: Float64) {
     self = .double(Double(value))
   }
 
-  /// Creates an `OptionValue` from a `UInt` literal by converting it to `Int`.
-  ///
-  /// - Parameter value: An unsigned integer literal.
   public init(uintLiteral value: UInt) {
     self = .int(Int(value))
   }
@@ -132,6 +78,7 @@ extension OptionValue {
   }
 }
 
+/// Options the ad server reads with the request.
 public enum Option {
   case impBannerSize((width: Int, height: Int))
   case autohide(Bool)

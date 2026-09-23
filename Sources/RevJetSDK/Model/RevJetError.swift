@@ -2,8 +2,6 @@
 //  RevJetError.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 14.02.2025.
-//
 
 import Foundation
 
@@ -32,7 +30,7 @@ enum RevJetError: Error, LocalizedError {
       return "Tracking event details are unavailable."
     case .blockedDestination(let url):
       return
-        "The SDK refused to request '\(url.absoluteString)'. Only publicly routable destinations are requested, so that content shown by the SDK cannot reach the loopback interface or a private network."
+        "The SDK refused '\(url.absoluteString)'. A click may only lead to a publicly routable address, or outside the web, so that an ad cannot reach the loopback interface, a private network, or run script."
     }
   }
 }

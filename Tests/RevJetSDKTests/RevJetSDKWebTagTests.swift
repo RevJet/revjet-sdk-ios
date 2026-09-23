@@ -2,8 +2,6 @@
 //  RevJetSDKWebTagTests.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 10.02.2025.
-//
 
 import UIKit
 import XCTest
@@ -24,7 +22,6 @@ final class RevJetSDKWebTagTests: XCTestCase {
   override func setUp() {
     super.setUp()
 
-    // Initialize tag with web-based configuration
     tag = Tag(
       type: .webBased,
       tag: "tag390451",
@@ -41,12 +38,10 @@ final class RevJetSDKWebTagTests: XCTestCase {
       customParameters: ["_bp_connector_url": "ted-baker-london"]
     )
 
-    // Pre-load the tag to prepare for tests
     webBasedTag?.load()
   }
 
   override func tearDown() async throws {
-    // Clean up test environment
     tag = nil
     try await super.tearDown()
   }

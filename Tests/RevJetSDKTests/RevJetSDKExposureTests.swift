@@ -213,6 +213,28 @@ final class RevJetSDKExposureTests: XCTestCase {
     XCTAssertEqual(exposure.exposedPercentage, 50, accuracy: 1)
   }
 
+  func testViewInsideAHiddenContainerIsNotExposed() throws {
+    // Given
+    let (container, view) = try addTrackedViewInAContainer()
+
+    // When
+    container.isHidden = true
+
+    // Then
+    XCTAssertEqual(view.calculateExposure().exposedPercentage, 0, "A hidden parent hides the ad with it")
+  }
+
+  func testViewInsideAFadedOutContainerIsNotExposed() throws {
+    // Given
+    let (container, view) = try addTrackedViewInAContainer()
+
+    // When
+    container.alpha = 0
+
+    // Then
+    XCTAssertEqual(view.calculateExposure().exposedPercentage, 0, "A faded out parent hides the ad with it")
+  }
+
   func testTransparentContainersDoNotCountAsObstructions() throws {
     // Given
     let window = try XCTUnwrap(self.window, "Window should be created")
@@ -314,6 +336,18 @@ final class RevJetSDKExposureTests: XCTestCase {
     window.layoutIfNeeded()
 
     return coveringView
+  }
+
+  private func addTrackedViewInAContainer() throws -> (container: UIView, view: UIView) {
+    let window = try XCTUnwrap(window, "Window should be created")
+    let container = UIView(frame: CGRect(x: 0, y: 100, width: 390, height: 400))
+    window.addSubview(container)
+
+    let view = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 250))
+    container.addSubview(view)
+    window.layoutIfNeeded()
+
+    return (container, view)
   }
 
   private func addTrackedView() throws -> UIView {

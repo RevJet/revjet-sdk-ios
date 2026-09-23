@@ -2,8 +2,6 @@
 //  TagProtocol.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 20.03.2025.
-//
 
 import UIKit
 
@@ -45,13 +43,21 @@ package protocol TagProtocol: AnyObject, TagEventful {
 }
 
 extension TagProtocol {
-  /// Fetches the redirect URL from the specified URL.
+  /// Where a click on the URL leads: the end of its redirect chain, or the URL itself when it is
+  /// outside the web.
   ///
-  /// - Parameter url: The URL to fetch the redirect from.
-  /// - Returns: The redirect URL, if available.
   /// - Throws: `RevJetError.blockedDestination` when the URL, or a hop of its redirect chain,
-  ///   is not publicly routable.
+  ///   is not publicly routable, or is not a destination at all.
   package func fetchRedirectURL(from url: URL) async throws -> URL? {
+    // A destination outside the web is the application's to open, and is not requested
+    if !RequestDestination.isWeb(url) {
+      guard RequestDestination.isDestination(url) else {
+        throw RevJetError.blockedDestination(url)
+      }
+
+      return url
+    }
+
     guard RequestDestination.isAllowed(url) else {
       throw RevJetError.blockedDestination(url)
     }
@@ -64,6 +70,10 @@ extension TagProtocol {
 
     if let blockedURL = validator.blockedURL {
       throw RevJetError.blockedDestination(blockedURL)
+    }
+
+    if let destination = validator.destinationOutsideTheWeb {
+      return destination
     }
 
     guard let httpResponse = response as? HTTPURLResponse else {

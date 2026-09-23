@@ -2,44 +2,26 @@
 //  NativeTagContentModifier.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 04.04.2025.
-//
 
 import Foundation
 import RevJetSDK
 import SwiftUI
 
 extension RevJetTag {
-  /// A preference key for tracking the height of the native tag content view.
-  ///
-  /// This is used to dynamically adjust the container height to match the native ad content.
+  /// The height of the application's content, which the tag takes
   private struct ViewHeightKey: PreferenceKey {
     static var defaultValue: CGFloat? = nil
 
     static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
-      // Keep the first non-nil value, or update if a new non-nil value arrives
       value = nextValue() ?? value
     }
   }
 
-  /// Adds native tag content display capability to a RevJetTag.
+  /// Renders a native ad with a view of your own.
   ///
-  /// This modifier is essential for displaying native ad content within a RevJetTag. It handles:
-  /// - Content rendering when native ad data is available
-  /// - Automatic height adjustment of the container
-  /// - Proper click handling for ad tracking
-  /// - Loading state management
+  /// The tag takes the height of the content, and reports taps on it, while the content's own
+  /// controls keep working. Apply it last, directly to the `RevJetTag`.
   ///
-  /// - Parameters:
-  ///   - content: A view builder closure that creates the custom SwiftUI view for the native ad content
-  /// - Returns: A modified view capable of displaying native ad content
-  ///
-  /// ## Usage Notes:
-  /// 1. This should be the final modifier applied to the `RevJetTag`
-  /// 2. The provided content view will be automatically sized to fit its contents
-  /// 3. Click handling is automatically managed while preserving your custom view's interactivity
-  ///
-  /// ## Example:
   /// ```swift
   /// RevJetTag(tag: nativeTag, onClick: { _ in })
   ///     .withNativeTagContent { response in
@@ -55,21 +37,11 @@ extension RevJetTag {
     modifier(NativeTagContentModifier(contentBuilder: content, model: model))
   }
 
-  /// A view modifier that handles the display and interaction of native tag content.
-  ///
-  /// This private implementation handles the core functionality:
-  /// 1. Displays custom content when native ad data is available
-  /// 2. Manages view height based on content size
-  /// 3. Handles click tracking for the ad
-  /// 4. Updates loading state when content is displayed
   private struct NativeTagContentModifier<OverlayContent: View>: ViewModifier {
-    /// The builder for creating custom native ad content views
     let contentBuilder: (NativeTagResponse) -> OverlayContent
 
-    /// The tag model containing ad data and state
     let model: Tag
 
-    /// The current height of the content view
     @State private var height: CGFloat?
 
     func body(content: Content) -> some View {
@@ -98,11 +70,11 @@ extension RevJetTag {
           nativeTagModel.handleClick(in: tapPoint, viewSize: viewSize)
         }
       })
-      .task {  // Update loading state when view appears
+      .task {
         model.isLoading = false
       }
       .frame(height: height)
-      .onPreferenceChange(ViewHeightKey.self) { newHeight in  // Update container height when content size changes
+      .onPreferenceChange(ViewHeightKey.self) { newHeight in
         if let newHeight {
           height = newHeight
         }

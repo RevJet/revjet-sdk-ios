@@ -161,6 +161,17 @@ func application(_ application: UIApplication,
   > Native ads do not open their landing page on their own. Call one of the `goToLP` methods from
   > your own tap handling, then open the URL delivered to `onClick`.
 
+#### Click destinations
+
+The SDK follows a click's redirects itself, so that it only ever requests publicly routable
+addresses. The URL it delivers to `onClick` is usually a web page, but can be anywhere the ad server
+sends the user outside the web — the App Store (`itms-apps://`), another app through a deep link,
+`tel:`, `sms:` or `mailto:`. Those are handed over as they are, without being requested, and
+`UIApplication.shared.open(_:)` reports through its completion handler when nothing can open them.
+
+URLs that are never where a click leads — `javascript:`, `file:`, `data:`, `blob:` and `about:` — are
+refused, and reported to `onError` as `RevJetError.blockedDestination`.
+
 #### `Option`
 
 Options configure how the ad server and the creative behave. They are passed as `options:` when
@@ -323,6 +334,21 @@ func requestTrackingPermission() {
     }
 }
 ```
+
+### Letting Creatives Know the Device Can Make Calls
+
+MRAID creatives can ask whether the device can place a call or send a text, and the SDK answers
+with `UIApplication.canOpenURL(_:)`. iOS lets an app query `tel` only when it declares the scheme,
+and a Swift package cannot declare it for you, so add it to your app's `Info.plist`:
+
+```xml
+<key>LSApplicationQueriesSchemes</key>
+<array>
+    <string>tel</string>
+</array>
+```
+
+Without it, creatives are told calls are not supported. Texts need no declaration.
 
 ## Example Integration
 

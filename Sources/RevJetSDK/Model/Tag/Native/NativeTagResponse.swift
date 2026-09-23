@@ -2,35 +2,31 @@
 //  NativeTagResponse.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 13.02.2025.
-//
 
 import Foundation
 
-/// A response model representing an image tag advertisement, containing the ad content and tracking information.
-///
-/// This struct decodes the JSON response from an ad server, including the image URL, click-through URL,
-/// dimensions, contextual information, and tracking pixels for various visibility events.
+/// The ad a native tag received, for the application to render.
 @objc public class NativeTagResponse: NSObject, Decodable {
-  /// The version of the ad response format
+  /// The version of the response format
   public let version: String
 
-  /// Tag personalization data
+  /// The campaign's own fields, as the JSON the ad server sent: their shape belongs to the creative
   public let data: Data
 
-  /// URL to navigate to when the ad is clicked
+  /// Where a click leads, before the ad server resolves its redirects. Open it with `Tag.goToLP`,
+  /// which reports the resolved destination to `onClick`
   public let link: URL
 
-  /// Width of the advertisement in pixels (as string to support various formats)
+  /// The creative's width, as sent, which may carry a unit such as `300px`
   public let width: String
 
-  /// Height of the advertisement in pixels (as string to support various formats)
+  /// The creative's height, as sent, which may carry a unit such as `250px`
   public let height: String
 
-  /// Contextual information about the advertisement
+  /// Identifiers of the ad that was served
   public let context: AdContext
 
-  /// Array of tracking events to be fired for this advertisement
+  /// The pixels to fire for each tracking event
   public let tracking: [AdTracking]
 
   enum CodingKeys: String, CodingKey {
@@ -43,9 +39,6 @@ import Foundation
     case tracking
   }
 
-  /// Initializes a new response by decoding from the given decoder
-  /// - Parameter decoder: The decoder to read data from
-  /// - Throws: An error if decoding fails
   required public init(from decoder: any Decoder) throws {
     let container: KeyedDecodingContainer<NativeTagResponse.CodingKeys> = try decoder.container(
       keyedBy: NativeTagResponse.CodingKeys.self
@@ -58,20 +51,16 @@ import Foundation
     self.context = try container.decode(AdContext.self, forKey: NativeTagResponse.CodingKeys.context)
     self.tracking = try container.decode([AdTracking].self, forKey: NativeTagResponse.CodingKeys.tracking)
 
-    // Extract raw JSON data
+    // Kept as JSON: the SDK does not know the campaign's fields
     let rawData = try container.decode(RawJSON.self, forKey: .data)
     self.data = rawData.data
   }
 }
 
-/// A helper struct to extract raw JSON as Data
+/// Any JSON value, re-encoded as data
 private struct RawJSON: Decodable {
-  /// The raw JSON data
   let data: Data
 
-  /// Creates a new instance by decoding from the given decoder
-  /// - Parameter decoder: The decoder to read data from
-  /// - Throws: An error if decoding fails
   init(from decoder: Decoder) throws {
     let container = try decoder.singleValueContainer()
     let jsonData = try JSONEncoder().encode(container.decode(JSONValue.self))
@@ -79,7 +68,6 @@ private struct RawJSON: Decodable {
   }
 }
 
-/// Recursive enum to handle JSON values of any type
 private enum JSONValue: Codable {
   case string(String)
   case number(Double)
@@ -88,9 +76,6 @@ private enum JSONValue: Codable {
   case bool(Bool)
   case null
 
-  /// Creates a new instance by decoding from the given decoder
-  /// - Parameter decoder: The decoder to read data from
-  /// - Throws: An error if decoding fails
   init(from decoder: Decoder) throws {
     let container = try decoder.singleValueContainer()
     if let value = try? container.decode(String.self) {
@@ -108,9 +93,6 @@ private enum JSONValue: Codable {
     }
   }
 
-  /// Encodes this value into the given encoder
-  /// - Parameter encoder: The encoder to write data to
-  /// - Throws: An error if encoding fails
   func encode(to encoder: Encoder) throws {
     var container = encoder.singleValueContainer()
     switch self {
@@ -130,44 +112,45 @@ private enum JSONValue: Codable {
   }
 }
 
-/// Contextual metadata about an advertisement
+/// Identifiers of the ad that was served, as the ad server reports them
 public class AdContext: Codable {
-  /// Campaign reference value
+  /// The creative, such as `crv249751`
   public let crv: String
 
-  /// Engagement group identifier
+  /// Such as `eg77841`
   public let eg: String
 
-  /// Tag or category for the advertisement
+  /// The tag the ad was served for, such as `tag355022`
   public let tag: String
 
-  /// Advertisement type (e.g., "banner", "interstitial")
+  /// A numeric identifier, such as `8558528537942188017`
   public let adt: String
 }
 
-/// Represents a tracking event to be fired for an advertisement
+/// The pixels to fire for one tracking event
 public class AdTracking: Codable {
-  /// Unique identifier for this tracking event
   package let id: Int
 
-  /// The type of visibility event that triggers this tracking
   package let type: VisibilityEvent
 
-  /// Array of pixel URLs to be called when this event occurs
   package let pixels: [URL]
 
-  /// Sends HTTP requests to all tracking pixel URLs with optional query parameters
-  /// - Parameter parameters: Additional query parameters to append to each pixel URL
-  ///
-  /// This method fires all tracking pixels asynchronously in parallel. Each pixel URL
-  /// might have the provided parameters appended to its query string.
+  /// Fires the pixels in parallel, with the parameters appended to each
   package func sendPixelRequests(parameters: [URLQueryItem] = []) {
     Task {
       await withThrowingTaskGroup(of: Void.self) { group in
         self.pixels.forEach { url in
           group.addTask {
             let urlWithParams = self.appendQueryItems(to: url, parameters: parameters)
-            let (_, _) = try await URLSession.shared.data(from: urlWithParams)
+
+            // A campaign chooses its pixels, and wherever they redirect: held to a click's destinations
+            guard RequestDestination.isAllowed(urlWithParams) else {
+              logDebug("❌ Refusing a pixel request to \(urlWithParams.absoluteString)")
+              return
+            }
+
+            let validator = RedirectValidator()
+            _ = try await URLSession.shared.data(for: URLRequest(url: urlWithParams), delegate: validator)
             logDebug("🟢 Pixel request was sent: \(self.type), parameters: \(parameters)")
           }
         }
@@ -175,14 +158,7 @@ public class AdTracking: Codable {
     }
   }
 
-  /// Appends query items to a URL in a version-compatible way
-  /// - Parameters:
-  ///   - url: The base URL to modify
-  ///   - parameters: Query items to append
-  /// - Returns: A new URL with the query items appended
-  ///
-  /// On iOS 16+, this uses the native `appending(queryItems:)` method.
-  /// For earlier versions, it falls back to URLComponents.
+  /// `appending(queryItems:)` where it exists, from iOS 16, and `URLComponents` before
   private func appendQueryItems(to url: URL, parameters: [URLQueryItem]) -> URL {
     if #available(iOS 16.0, *) {
       return url.appending(queryItems: parameters)

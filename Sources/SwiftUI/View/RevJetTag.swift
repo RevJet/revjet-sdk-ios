@@ -2,36 +2,27 @@
 //  RevJetTag.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 11.02.2025.
-//
 
 @_exported import RevJetSDK
 import SwiftUI
 
-/// A SwiftUI view that displays a RevJet advertising tag.
-/// This wraps a UIKit-based `RevJetTagView` in a SwiftUI-compatible way,
-/// while providing event handlers and size management.
+/// Shows a tag's ad in SwiftUI.
+///
+/// Its handlers are called alongside those set on the `Tag`, and only while the view is on screen.
+/// The view takes the height the creative asks for, when the tag has `updateDynamicHeight`.
 public struct RevJetTag: View {
   // MARK: - Properties
 
-  /// The observed `Tag` model that defines the type and content of the tag.
   @ObservedObject public var model: Tag
 
-  /// The underlying UIViewRepresentable that bridges to UIKit.
   private let representable: RevJetTagRepresentable
 
   // MARK: - Initializer
 
-  /// Initializes a `RevJetTag` with the specified tag and event handlers.
-  ///
   /// - Parameters:
-  ///   - tag: The `Tag` object that defines the type and content of the tag.
-  ///   - onBeforeLoad: A closure that is called before the tag starts loading.
-  ///   - onLoad: A closure that is called when the tag has finished loading.
-  ///   - onClick: A closure that is called when the tag is clicked, passing the URL associated with the click.
-  ///   - onClose: A closure that is called when the tag is closed.
-  ///   - onTrackingEvent: A closure that is called when a tracking event occurs on the tag, passing the associated event data.
-  ///   - onError: A closure that is called when an error occurs, passing the error object.
+  ///   - onClick: Called with where the click leads, for the application to open.
+  ///   - onClose: Called when the creative closes the ad.
+  ///   - onError: Called when the ad fails to load, or a click cannot be followed.
   public init(
     tag: Tag,
     onBeforeLoad: (() -> Void)? = nil,
@@ -63,21 +54,13 @@ public struct RevJetTag: View {
 
 // MARK: - UIViewRepresentable Implementation
 
-/// A private wrapper that bridges the UIKit-based `RevJetTagView` to SwiftUI.
+/// Its handlers are the screen's: they reach the view as its delegate, alongside those the
+/// application set on the `Tag` itself, and stop being called once the view is gone.
 private struct RevJetTagRepresentable: UIViewRepresentable {
-  /// The observed tag model containing configuration and content.
   @ObservedObject var model: Tag
 
-  /// Initializes the representable with a tag and event handlers.
-  ///
-  /// - Parameters:
-  ///   - tag: The tag configuration model.
-  ///   - onBeforeLoad: Optional handler called before tag loading begins.
-  ///   - onLoad: Optional handler called after tag loads successfully.
-  ///   - onClick: Handler called when the tag is clicked.
-  ///   - onClose: Optional handler called when the tag is closed.
-  ///   - onTrackingEvent: Optional handler for tracking events.
-  ///   - onError: Optional handler for error events.
+  private let handlers: Handlers
+
   init(
     tag: Tag,
     onBeforeLoad: (() -> Void)? = nil,
@@ -88,39 +71,82 @@ private struct RevJetTagRepresentable: UIViewRepresentable {
     onError: ((Error) -> Void)? = nil
   ) {
     self.model = tag
-
-    // Assign event handlers if not already set
-    if tag.onBeforeLoad == nil { tag.onBeforeLoad = onBeforeLoad }
-    if tag.onLoad == nil { tag.onLoad = onLoad }
-    if tag.onClose == nil { tag.onClose = onClose }
-    tag.onClick = onClick
-    tag.onTrackingEvent = onTrackingEvent
-    tag.onError = onError
+    self.handlers = Handlers(
+      beforeLoad: onBeforeLoad,
+      load: onLoad,
+      click: onClick,
+      close: onClose,
+      trackingEvent: onTrackingEvent,
+      error: onError
+    )
   }
 
-  /// Creates the underlying UIKit view.
-  ///
-  /// - Parameter context: The SwiftUI context for the view creation.
-  /// - Returns: A configured `RevJetTagView` instance.
+  /// Created before the view, so that a load the view starts as it is created already sees them.
+  func makeCoordinator() -> Coordinator {
+    Coordinator(handlers: handlers)
+  }
+
   func makeUIView(context: Context) -> RevJetTagView {
-    RevJetTagView(tag: model)
+    RevJetTagView(tag: model, delegate: context.coordinator)
   }
 
   func updateUIView(_ uiView: RevJetTagView, context: Context) {
+    context.coordinator.handlers = handlers
+  }
+
+  /// The tag can outlive the screen, so nothing may reach the screen's handlers once it is gone.
+  static func dismantleUIView(_ uiView: RevJetTagView, coordinator: Coordinator) {
+    coordinator.handlers = nil
+    uiView.delegate = nil
+  }
+
+  struct Handlers {
+    let beforeLoad: (() -> Void)?
+    let load: (() -> Void)?
+    let click: (URL) -> Void
+    let close: (() -> Void)?
+    let trackingEvent: (([String: Any]) -> Void)?
+    let error: ((Error) -> Void)?
+  }
+
+  final class Coordinator: NSObject, RevJetTagViewDelegate {
+    var handlers: Handlers?
+
+    init(handlers: Handlers) {
+      self.handlers = handlers
+    }
+
+    func revJetTagView(_ view: RevJetTagView, onClick url: URL, for tag: Tag) {
+      handlers?.click(url)
+    }
+
+    func revJetTagView(_ view: RevJetTagView, onBeforeLoad tag: Tag) {
+      handlers?.beforeLoad?()
+    }
+
+    func revJetTagView(_ view: RevJetTagView, onLoad tag: Tag) {
+      handlers?.load?()
+    }
+
+    func revJetTagView(_ view: RevJetTagView, onError error: Error, for tag: Tag) {
+      handlers?.error?(error)
+    }
+
+    func revJetTagView(_ view: RevJetTagView, onClose tag: Tag) {
+      handlers?.close?()
+    }
+
+    func revJetTagView(_ view: RevJetTagView, onTrackingEvent: [String: Any], for tag: Tag) {
+      handlers?.trackingEvent?(onTrackingEvent)
+    }
   }
 }
 
 // MARK: - Size Modifier
 
-/// A view modifier that applies default sizing behavior to the tag.
 private struct DefaultSizeModifier: ViewModifier {
-  /// The tag model containing sizing configuration.
   @ObservedObject var model: Tag
 
-  /// Applies the sizing behavior to the content.
-  ///
-  /// - Parameter content: The content to modify.
-  /// - Returns: The modified content with appropriate sizing.
   func body(content: Content) -> some View {
     content
       .frame(height: model.responsiveHeight)

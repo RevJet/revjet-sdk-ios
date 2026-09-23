@@ -2,8 +2,6 @@
 //  _CGRect.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 26.03.2025.
-//
 
 import Foundation
 

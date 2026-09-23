@@ -2,22 +2,17 @@
 //  ReachabilityManager.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 23.04.2025.
-//
 
 import Combine
 import Foundation
 import Network
 import WebKit
 
-/// Protocol defining the delegate interface for reachability status changes
 package protocol ReachabilityManagerDelegate: AnyObject {
-  /// Notifies the delegate when network reachability changes
-  /// - Parameter isReachable: Boolean indicating whether network is reachable
+  /// Called on the main thread
   func reachabilityDidChange(isReachable: Bool)
 }
 
-/// Monitors network reachability status and notifies delegates of changes
 package final class ReachabilityManager {
   // MARK: - Properties
 
@@ -26,12 +21,10 @@ package final class ReachabilityManager {
   private var isReachable: Bool = false
   private var isFirstUpdate = true
 
-  /// The delegate to notify about reachability changes
   weak var delegate: ReachabilityManagerDelegate?
 
   // MARK: - Initialization
 
-  /// Initializes a new ReachabilityManager and starts monitoring
   init() {
     monitor = NWPathMonitor()
     queue = DispatchQueue(
@@ -47,10 +40,9 @@ package final class ReachabilityManager {
 
   // MARK: - Public Methods
 
-  /// Starts monitoring network reachability status
-  /// - Note: Skips the initial status update to avoid unnecessary notifications
+  /// - Note: The status at the start is not a change, and is not reported.
   package func setupMonitoring() {
-    isFirstUpdate = true  // Reset flag when starting monitoring
+    isFirstUpdate = true
 
     monitor.pathUpdateHandler = { [weak self] path in
       guard let self = self else { return }
@@ -59,7 +51,7 @@ package final class ReachabilityManager {
       if self.isFirstUpdate {
         self.isFirstUpdate = false
         self.isReachable = newStatus
-        return  // Skip the initial update
+        return
       }
 
       if self.isReachable != newStatus {
@@ -73,7 +65,6 @@ package final class ReachabilityManager {
     monitor.start(queue: queue)
   }
 
-  /// Stops monitoring network reachability status
   package func stopMonitoring() {
     monitor.cancel()
   }

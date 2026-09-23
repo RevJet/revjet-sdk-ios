@@ -2,39 +2,23 @@
 //  _UIView.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 17.03.2025.
-//
 
 import UIKit
 
 extension UIView {
-  /// Calculates the visibility information of the view with special handling for image content
-  /// - Returns: ExposureData containing:
-  ///   - exposedPercentage: 0-100% of the content that's visible
-  ///   - visibleRectangle: The actual visible portion in window coordinates (nil if not visible)
+  /// How much of the view is on screen, past the safe area, navigation and tab bars, and the
+  /// views drawn over it
   ///
-  /// This method:
-  /// 1. Determines the actual content frame (handling UIImageView content modes)
-  /// 2. Converts to window coordinates
-  /// 3. Accounts for safe areas, navigation bars, and system UI
-  /// 4. Adjusts for overlapping views
-  /// 5. Returns precise visibility metrics
+  /// - Note: For an image view, only the image itself counts.
   func calculateExposure() -> ExposureData {
-    // Early exit conditions - view must be visible in hierarchy
-    guard !isHidden, alpha > 0, let window = window, superview != nil else {
+    guard !isHiddenOrFadedOut, let window = window, superview != nil else {
       return .zero
     }
 
-    // Content frame calculation handles three cases:
-    // 1. UIImageView with aspect fit content
-    // 2. UIImageView with aspect fill content
-    // 3. Regular UIView (uses full bounds)
     let (contentFrame, isAspectFit) = calculateContentFrame()
 
-    // Convert to window coordinates for accurate visibility calculation
     let contentFrameInWindow = convert(contentFrame, to: window)
 
-    // Calculate visible area accounting for navigation bars and safe areas
     var visibleRect = calculateVisibleRect(contentFrameInWindow: contentFrameInWindow, window: window)
 
     guard !visibleRect.isNull else {
@@ -49,7 +33,6 @@ extension UIView {
       visibleRect: visibleRect
     )
 
-    // Special handling for aspect fit to ensure we only count image area
     if isAspectFit {
       (visibilityPercentage, visibleRect) = adjustForAspectFit(
         contentFrame: contentFrame,
@@ -59,25 +42,25 @@ extension UIView {
       )
     }
 
-    // Final validation and return
     return finalizeExposureData(
       visibility: visibilityPercentage,
       visibleRect: visibleRect
     )
   }
 
+  /// A parent that is hidden or faded out hides the view with it
+  private var isHiddenOrFadedOut: Bool {
+    sequence(first: self, next: \.superview).contains { $0.isHidden || $0.alpha <= 0 }
+  }
+
   // MARK: - Content Frame Calculations
 
-  /// Determines the effective frame of the view's content
-  /// - Returns: Tuple containing:
-  ///   - CGRect: The frame of the actual content
-  ///   - Bool: True if content uses aspect fit (needs special handling)
+  /// Where the content is drawn, and whether it is an aspect fit image, smaller than the view
   private func calculateContentFrame() -> (CGRect, Bool) {
     guard let imageView = self as? UIImageView, let image = imageView.image else {
-      return (bounds, false)  // Regular view uses full bounds
+      return (bounds, false)
     }
 
-    // Handle different UIImageView content modes
     switch imageView.contentMode {
     case .scaleAspectFit:
       return (calculateAspectFitFrame(for: image, in: imageView), true)
@@ -88,8 +71,6 @@ extension UIView {
     }
   }
 
-  /// Calculates the frame for an image displayed with aspect fit content mode
-  /// (maintains aspect ratio while fitting entirely within the view)
   private func calculateAspectFitFrame(for image: UIImage, in imageView: UIImageView) -> CGRect {
     let imageSize = image.size
     guard !imageSize.width.isZero, !imageSize.height.isZero else {
@@ -97,19 +78,15 @@ extension UIView {
     }
 
     let viewSize = imageView.bounds.size
-    // Calculate aspect ratios for width and height
     let aspectWidth = viewSize.width / imageSize.width
     let aspectHeight = viewSize.height / imageSize.height
-    // Use the smaller ratio to ensure entire image fits
     let aspectRatio = min(aspectWidth, aspectHeight)
 
-    // Calculate scaled size maintaining aspect ratio
     let scaledSize = CGSize(
       width: imageSize.width * aspectRatio,
       height: imageSize.height * aspectRatio
     )
 
-    // Center the image in the view
     return CGRect(
       x: (viewSize.width - scaledSize.width) / 2,
       y: (viewSize.height - scaledSize.height) / 2,
@@ -118,8 +95,6 @@ extension UIView {
     )
   }
 
-  /// Calculates the frame for an image displayed with aspect fill content mode
-  /// (maintains aspect ratio while filling the entire view, may crop)
   private func calculateAspectFillFrame(for image: UIImage, in imageView: UIImageView) -> CGRect {
     let imageSize = image.size
     guard !imageSize.width.isZero, !imageSize.height.isZero else {
@@ -127,19 +102,15 @@ extension UIView {
     }
 
     let viewSize = imageView.bounds.size
-    // Calculate aspect ratios for width and height
     let aspectWidth = viewSize.width / imageSize.width
     let aspectHeight = viewSize.height / imageSize.height
-    // Use the larger ratio to ensure view is filled
     let aspectRatio = max(aspectWidth, aspectHeight)
 
-    // Calculate scaled size maintaining aspect ratio
     let scaledSize = CGSize(
       width: imageSize.width * aspectRatio,
       height: imageSize.height * aspectRatio
     )
 
-    // Center the image in the view
     return CGRect(
       x: (viewSize.width - scaledSize.width) / 2,
       y: (viewSize.height - scaledSize.height) / 2,
@@ -150,17 +121,14 @@ extension UIView {
 
   // MARK: - Visibility Calculations
 
-  /// Calculates the visible rectangle accounting for safe areas and navigation bars
+  /// The part of the content inside the safe area and below the navigation bar
   private func calculateVisibleRect(contentFrameInWindow: CGRect, window: UIWindow) -> CGRect {
-    // Start with window bounds adjusted for safe area insets
     var visibleFrame = window.bounds.inset(by: window.safeAreaInsets)
 
-    // Adjust for navigation bar if present
     if let navBar = findNavigationBar(), !navBar.isHidden, navBar.alpha > 0 {
       let navBarFrame = navBar.convert(navBar.bounds, to: window)
 
       if navBar.isTranslucent {
-        // For translucent nav bars, content can scroll underneath
         visibleFrame = CGRect(
           x: 0,
           y: navBarFrame.maxY,
@@ -168,7 +136,6 @@ extension UIView {
           height: window.bounds.height - navBarFrame.maxY
         )
       } else {
-        // For opaque nav bars, they fully obscure content
         visibleFrame = visibleFrame.intersection(
           CGRect(
             x: 0,
@@ -180,13 +147,10 @@ extension UIView {
       }
     }
 
-    // Return intersection of content frame with visible area
     return contentFrameInWindow.intersection(visibleFrame)
   }
 
-  /// Calculates what percentage of the content is visible
   private func calculateVisibilityPercentage(contentFrame: CGRect, visibleRect: CGRect) -> CGFloat {
-    // Calculate percentage of visible area relative to total content area
     return contentFrame.area > 0 ? (visibleRect.area / contentFrame.area) * 100 : 0
   }
 
@@ -203,14 +167,13 @@ extension UIView {
         remaining = sibling.subtractingPaintedArea(from: remaining, in: window)
 
         guard !remaining.isNull else {
-          return .null  // Fully obscured
+          return .null
         }
       }
 
       view = superview
     }
 
-    // Check for system UI elements like tab bars
     if let rootViewController = window?.rootViewController {
       remaining = subtractingSystemUI(from: remaining, viewController: rootViewController)
     }
@@ -251,23 +214,20 @@ extension UIView {
     return false
   }
 
-  /// Special adjustment for aspect fit content to only count visible image area
+  /// Counts only the image, not the empty space an aspect fit leaves around it
   private func adjustForAspectFit(
     contentFrame: CGRect,
     contentFrameInWindow: CGRect,
     visibleRect: CGRect,
     visibility: CGFloat
   ) -> (CGFloat, CGRect) {
-    // Convert the image's actual frame (not the view's bounds) to window coordinates
     let imageFrameInWindow = convert(contentFrame, to: window)
-    // Get intersection with visible rect
     let adjustedVisibleRect = visibleRect.intersection(imageFrameInWindow)
 
     guard !adjustedVisibleRect.isNull else {
       return (0, .null)
     }
 
-    // Recalculate visibility based on image area rather than view area
     let adjustedVisibility = calculateVisibilityPercentage(
       contentFrame: contentFrame,
       visibleRect: adjustedVisibleRect
@@ -278,7 +238,6 @@ extension UIView {
 
   // MARK: - Helper Methods
 
-  /// Finds the nearest navigation bar in the view hierarchy
   private func findNavigationBar() -> UINavigationBar? {
     var responder: UIResponder? = self
     while responder != nil {
@@ -294,14 +253,12 @@ extension UIView {
   private func subtractingSystemUI(from rect: CGRect, viewController: UIViewController) -> CGRect {
     var remaining = rect
 
-    // Check for tab bars
     if let tabBarController = viewController as? UITabBarController, !tabBarController.tabBar.isHidden {
       remaining = remaining.subtracting(
         tabBarController.view.convert(tabBarController.tabBar.frame, to: window)
       )
     }
 
-    // Recursively check child view controllers
     for child in viewController.children {
       guard !remaining.isNull else {
         return .null
@@ -313,12 +270,12 @@ extension UIView {
     return remaining
   }
 
-  /// Final validation of exposure data before returning
   private func finalizeExposureData(visibility: CGFloat, visibleRect: CGRect) -> ExposureData {
-    // Clamp to 0-100% to handle potential floating-point errors and over-subtraction
+    // Rounding, or a scaled view, can take it past either end
     let clampedVisibility = max(0, min(100, visibility))
-    // Return nil rect if fully obscured or invalid
-    let finalVisibleRect = visibleRect.isNull || clampedVisibility <= 0 ? nil : visibleRect
+    // MRAID measures the rectangle from the view's own corner
+    let finalVisibleRect =
+      visibleRect.isNull || clampedVisibility <= 0 ? nil : convert(visibleRect, from: window)
 
     return ExposureData(
       exposedPercentage: clampedVisibility,

@@ -2,8 +2,6 @@
 //  VisibilityEvent.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 19.03.2025.
-//
 
 import Foundation
 

@@ -2,15 +2,11 @@
 //  NativeTag.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 20.03.2025.
-//
 
 import SwiftUI
 import UIKit
 
-/// A class representing a native tag in the RevJetSDK.
-/// This class conforms to `TagProtocol` and is responsible for managing the lifecycle of a native ad tag,
-/// including loading, tracking visibility, and handling user interactions.
+/// A tag whose ad the application renders itself, from the response reported to it.
 final package class NativeTag: TagProtocol, TagEventful {
   // MARK: - Published Properties
 
@@ -23,36 +19,27 @@ final package class NativeTag: TagProtocol, TagEventful {
   /// Indicates if the tag was closed by user interaction
   @Published public var isClosedByUser = false
 
-  /// Tag response from `adRequestURL`.
+  /// The ad that was received, for the application to render
   @Published public var tagResponse: NativeTagResponse?
 
   // MARK: - Package Properties
 
-  /// Type of the tag
   package let type: TagType
 
-  /// Unique identifier for the tag
   package let tag: String
 
-  /// Key for the tag
   package let key: String
 
-  /// Placement identifier (optional)
   package let plcId: String?
 
-  /// Debug mode setting (optional)
   package let debugMode: DebugMode?
 
-  /// Determines if the tag should attempt to automatically adjust its height
   package let updateDynamicHeight: Bool
 
-  /// Determines whether the tag should reload when the network becomes available
   package let reloadsOnReachable: Bool
 
-  /// Additional options for the tag
   package let options: [Option]
 
-  /// Custom parameters for the tag
   package let customParameters: [String: String]
 
   // MARK: - Private Properties
@@ -97,14 +84,13 @@ final package class NativeTag: TagProtocol, TagEventful {
   private let midpointTime: TimeInterval = 15
   private let thirdQuartileTime: TimeInterval = 22.5
 
-  /// The domain used for ad requests, derived from the tag's options or a default value.
+  /// The `customDomain` option's, or the ad server's
   package var domain: String {
     options.compactMap {
       if case let .customDomain(value) = $0 { value } else { nil }
     }.first ?? Constants.adsDomain
   }
 
-  /// The URL used to request the ad content.
   package var adRequestURL: URL {
     get throws {
       var urlComponents = URLComponents()
@@ -121,7 +107,6 @@ final package class NativeTag: TagProtocol, TagEventful {
     }
   }
 
-  /// The query items used in the ad request URL.
   package var queryItems: [URLQueryItem] {
     var items = [
       URLQueryItem(name: plcIdQueryParam, value: plcId ?? ""),
@@ -197,14 +182,12 @@ final package class NativeTag: TagProtocol, TagEventful {
   package func updateExposure(_ exposureData: ExposureData) {
     lastExposureData = exposureData
 
-    // Handle viewable events
     if exposureData.isHalfVisible {
       handleViewableState()
     } else {
       handleNotViewableState()
     }
 
-    // Handle invisibility timer
     updateInvisibilityTimer(with: exposureData)
   }
 
@@ -276,17 +259,14 @@ final package class NativeTag: TagProtocol, TagEventful {
     }
     RunLoop.main.add(invisibilityTimer!, forMode: .common)
 
-    // Begin background task if needed
+    // So that the timer can still fire once the application is in the background
     beginBackgroundTask()
   }
 
   private func beginBackgroundTask() {
-    // End any existing task if there's one
     endBackgroundTask()
 
-    // Start new background task
     backgroundTask = UIApplication.shared.beginBackgroundTask { [weak self] in
-      // This block will be called when time is about to expire
       self?.endBackgroundTask()
     }
   }
@@ -329,19 +309,15 @@ final package class NativeTag: TagProtocol, TagEventful {
     _ event: VisibilityEvent,
     parameters: [URLQueryItem] = []
   ) {
-    // Validate event should be emitted
     guard shouldEmit(event) else { return }
 
-    // Find matching tracking configuration
     guard let trackingEvent = tagResponse?.tracking.first(where: { $0.type == event }) else {
       return
     }
 
-    // Fire tracking pixels asynchronously
     trackingEvent.sendPixelRequests(parameters: parameters)
 
     do {
-      // Notify subscribers with event data
       onTrackingEvent?(try trackingEvent.toDictionary())
       logDebug("🟢 Tracking Event: \(try trackingEvent.toDictionary())")
     } catch {
@@ -354,15 +330,14 @@ final package class NativeTag: TagProtocol, TagEventful {
       return false
     }
 
-    // Don't emit if we've already fired this event
     if firedEvents.contains(newEvent) {
       return false
     }
 
-    // Special cases where we might want to allow multiple fires
+    // A user can click, and move, more than once
     switch newEvent {
     case .adClicked, .heatmapPixel:
-      return true  // Allow multiple clicks/heatmap events
+      return true
     default:
       firedEvents.insert(newEvent)
       return true
@@ -377,12 +352,22 @@ final package class NativeTag: TagProtocol, TagEventful {
       guard let self else { return }
 
       firedEvents.removeAll()
+
+      // Each ad is measured on its own: what the previous one accrued, and where it was tapped,
+      // say nothing about this one
+      stopAllTimers()
+      totalViewableTime = 0
+      lastTapLocation = nil
+
       tagResponse = nil
       isLoaded = false
       isLoading = true
       onBeforeLoad?()
 
       await fetchTagData()
+
+      // An ad replacing one already on screen is visible from the moment it arrives
+      if let lastExposureData { updateExposure(lastExposureData) }
     }
 
     return self
@@ -402,21 +387,21 @@ final package class NativeTag: TagProtocol, TagEventful {
         isLoaded = true
 
         trackEvent(.adLoaded)
-        onLoad?()
 
+        // Settled before the application hears of it, as a web-based tag does
         isLoading = false
+        onLoad?()
       }
     } catch {
       await MainActor.run {
         isLoaded = false
-        onError?(error)
-
         isLoading = false
+        onError?(error)
       }
     }
   }
 
-  /// Handles a click event on the tag.
+  /// A tap on the ad, reported as a click and a heatmap pixel
   package func handleClick(in location: CGPoint, viewSize: CGSize) {
     trackEvent(.adClicked)
     trackHeatmapPixel(
@@ -425,7 +410,7 @@ final package class NativeTag: TagProtocol, TagEventful {
     )
   }
 
-  // MARK: - Public Methods
+  // MARK: - Landing Page
 
   func goToLP(_ url: String?) {
     buildAndProcessURL { components in
@@ -485,7 +470,7 @@ final package class NativeTag: TagProtocol, TagEventful {
     var urlString = url.absoluteString
 
     if let lastTapLocation {
-      // Replace placeholders with actual coordinates
+      // The ad server asks for the tap's coordinates through placeholders in the link
       urlString = urlString.replacingOccurrences(
         of: "$$CX$$",
         with: "\(Int(lastTapLocation.x))"
@@ -501,18 +486,20 @@ final package class NativeTag: TagProtocol, TagEventful {
       return nil
     }
 
-    // Create a new array if queryItems is nil, otherwise use existing ones
     components.queryItems = components.queryItems ?? []
     return components
   }
 
   private func processFinalURL(_ url: URL) {
     Task {
-      async let redirectURLResult = fetchRedirectURL(from: url)
-      if let redirectURLResult = try await redirectURLResult {
-        await MainActor.run {
-          onClick?(redirectURLResult)
+      do {
+        if let destination = try await fetchRedirectURL(from: url) {
+          await MainActor.run { onClick?(destination) }
         }
+      } catch let error as RevJetError {
+        await MainActor.run { onError?(error) }
+      } catch {
+        await MainActor.run { onError?(RevJetError.noRedirectURL(error)) }
       }
     }
   }
@@ -538,9 +525,7 @@ final package class NativeTag: TagProtocol, TagEventful {
     )
   }
 
-  /// Reloads the tag's content.
-  ///
-  /// - Returns: The tag instance, conforming to `TagProtocol`.
+  /// Loads the ad again.
   @discardableResult
   public func reload() -> Self {
     load()
@@ -550,9 +535,7 @@ final package class NativeTag: TagProtocol, TagEventful {
 
   // MARK: - Loading and Preloading
 
-  /// Preloads the tag's content.
-  ///
-  /// - Returns: The tag instance for method chaining.
+  /// Loads the ad ahead of showing it.
   @discardableResult
   public func preload() -> Self {
     return load()
@@ -560,11 +543,9 @@ final package class NativeTag: TagProtocol, TagEventful {
 }
 
 extension NativeTag: ReachabilityManagerDelegate {
-  /// Handles network reachability changes and reloads the tag if network becomes available
-  /// - Parameter isReachable: Boolean indicating current network reachability status
+  /// Loads again once the network is back, unless an ad arrived or is on its way.
   package func reachabilityDidChange(isReachable: Bool) {
-    // Only attempt reload if network is available and content isn't already loaded
-    guard isReachable, !isLoaded else { return }
+    guard isReachable, !isLoaded, !isLoading else { return }
 
     DispatchQueue.main.async { [weak self] in
       self?.reload()

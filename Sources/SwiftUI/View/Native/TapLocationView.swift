@@ -2,12 +2,10 @@
 //  TapLocationView.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 07.04.2025.
-//
 
 import SwiftUI
 
-// View modifier to track tap coordinates
+/// Reports where a tap landed, without taking it from the content
 struct TapCoordinateTracker: ViewModifier {
   /// Movement beyond which the gesture is a scroll rather than a tap
   private static let tapSlop: CGFloat = 10

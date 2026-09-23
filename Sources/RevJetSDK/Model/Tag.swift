@@ -1,78 +1,70 @@
-import Combine
-import SwiftUI
 //
 //  Tag.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 20.03.2025.
-//
+
+import Combine
+import SwiftUI
 import UIKit
 import WebKit
 
+/// An ad placement: what to request, and what happens as the ad loads and is used.
+///
+/// Show it with a `RevJetTagView`, or `RevJetTag` in SwiftUI.
 final public class Tag: NSObject, ObservableObject {
   // MARK: - Published Properties
 
-  /// Indicates whether the tag has finished loading its content.
+  /// Whether an ad has loaded
   @Published public var isLoaded = false
 
-  /// Indicates whether the tag is currently in the process of loading its content.
+  /// Whether an ad is on its way
   @Published public var isLoading = false
 
-  /// Indicates whether the tag was closed by the user.
+  /// Whether the user closed the ad
   @Published public var isClosedByUser = false
 
-  /// Indicates preferred height of the tag from javascript side
+  /// The height the creative asked for, when `updateDynamicHeight` is set
   @Published public var responsiveHeight: CGFloat?
 
   // MARK: - Public Properties
 
-  /// The type of the tag (native or web-based).
   public let type: TagType
 
-  /// A unique identifier for the tag.
+  /// The tag's identifier, such as `tag390451`
   public let tag: String
 
-  /// A key associated with the tag, typically used for configuration or identification.
   public let key: String
 
-  /// An optional placement identifier, used to specify where the tag should be displayed.
+  /// The placement the ad is shown in
   public let plcId: String?
 
-  /// Determines if the tag should attempt to automatically adjust its height
+  /// Whether the tag follows the height the creative asks for
   public let updateDynamicHeight: Bool
 
-  /// Enables SDK debug mode to prevent test runs from affecting production statistics.
-  /// Only use during development/testing.
+  /// Keeps test runs out of production statistics, for development only
   public let debugMode: DebugMode?
 
-  /// An option to enable scrolling in web-based ads.
-  /// Applied only to web-based tags.
+  /// Whether a web-based ad scrolls within its view
   public let isScrollEnabled: Bool
 
-  /// A list of options that configure the tag's behavior.
   public let options: [Option]
 
-  /// Custom parameters that can be passed to the tag for additional configuration.
+  /// Passed on to the ad server as they are
   public let customParameters: [String: String]
 
   // MARK: - Event Handlers
 
-  /// A closure that is called before the tag begins loading its content.
   package var onBeforeLoad: (() -> Void)?
 
-  /// A closure that is called when the tag has successfully loaded its content.
   package var onLoad: (() -> Void)?
 
-  /// A closure that is called when the tag is clicked, providing the associated URL.
+  /// Called with where the click leads, for the application to open
   package var onClick: ((URL) -> Void)?
 
-  /// A closure that is called when a tracking event occurs, providing event data.
   package var onTrackingEvent: (([String: Any]) -> Void)?
 
-  /// A closure that is called when an error occurs during the tag's lifecycle.
   package var onError: ((Error) -> Void)?
 
-  /// A closure that is called when the tag is closed, either by the user or programmatically.
   package var onClose: (() -> Void)?
 
   /// Event handlers of the presenting view, invoked after the handlers above
@@ -93,27 +85,17 @@ final public class Tag: NSObject, ObservableObject {
 
   // MARK: - Private Properties
 
-  /// A set of cancellables used to manage Combine subscriptions.
   private var cancellables = Set<AnyCancellable>()
 
-  /// The underlying model that implements the `TagProtocol` and handles the tag's behavior.
   package let model: any TagProtocol
 
   // MARK: - Initializer
 
-  /// Initializes a new tag instance.
-  ///
   /// - Parameters:
-  ///   - type: The tag type (.native or .webBased)
-  ///   - tag: Unique identifier of the tag
-  ///   - key: Associated key
-  ///   - plcId: Optional placement identifier
-  ///   - isScrollEnabled: Option to enable scrolling in web-based ads. Defaults to `false`.
-  ///   - updateDynamicHeight: Determines if the tag should attempt to automatically adjust its height
-  ///   - reloadsOnReachable: Determines if the tag should reload once the network is available again
-  ///   - debugMode: Optional debug flag to exclude test runs from analytics
-  ///   - options: Configuration options
-  ///   - customParameters: Additional custom parameters
+  ///   - isScrollEnabled: Whether a web-based ad scrolls within its view.
+  ///   - updateDynamicHeight: Whether the tag follows the height the creative asks for.
+  ///   - reloadsOnReachable: Whether a tag that has no ad loads again once the network is back.
+  ///   - debugMode: Keeps test runs out of production statistics.
   public init(
     type: TagType,
     tag: String,
@@ -171,9 +153,14 @@ final public class Tag: NSObject, ObservableObject {
   private func bindModelEvents() {
     func bind<T>(_ keyPath: WritableKeyPath<Tag, T>, to publisher: Published<T>.Publisher) {
       publisher
-        .receive(on: DispatchQueue.main)
         .sink { [weak self] newValue in
-          self?[keyPath: keyPath] = newValue
+          // At once on the main thread, where the models publish, so that the tag's state has
+          // settled by the time its handlers are called
+          if Thread.isMainThread {
+            self?[keyPath: keyPath] = newValue
+          } else {
+            DispatchQueue.main.async { self?[keyPath: keyPath] = newValue }
+          }
         }
         .store(in: &cancellables)
     }
@@ -220,17 +207,13 @@ final public class Tag: NSObject, ObservableObject {
     }
   }
 
-  /// Reloads the tag's content.
   public func reload() {
     model.reload()
   }
 
-  /// Preloads the tag's content, optionally specifying closures to be called before and after loading.
+  /// Loads the ad ahead of showing it.
   ///
-  /// - Parameters:
-  ///   - onBeforeLoad: A closure to be called before the tag begins loading.
-  ///   - onLoad: A closure to be called after the tag has successfully loaded.
-  /// - Returns: The tag instance for method chaining.
+  /// The handlers passed stay in place for later loads.
   @discardableResult
   public func preload(
     onBeforeLoad: (() -> Void)? = nil,
@@ -243,20 +226,19 @@ final public class Tag: NSObject, ObservableObject {
     return self
   }
 
-  /// Opens landing page, optionally with destination URL
-  /// - Parameter url: URL to append as 'lp' parameter (optional)
+  /// Opens the landing page of a native ad, delivering the resolved URL to `onClick`.
+  ///
+  /// - Parameter url: A destination overriding the ad's own.
   public func goToLP(_ url: String? = nil) {
     (model as? NativeTag)?.goToLP(url)
   }
 
-  /// Tracks event by tag and opens landing page
-  /// - Parameter eventTag: Event ID to track as 'prm_tag'
+  /// Tracks an event by its identifier, and opens the landing page of a native ad.
   public func goToLPEvent(_ eventTag: String) {
     (model as? NativeTag)?.goToLPEvent(eventTag)
   }
 
-  /// Tracks event by name and opens landing page
-  /// - Parameter eventName: Event name to track as 'prm_name'
+  /// Tracks an event by its name, and opens the landing page of a native ad.
   public func goToLPEventByName(_ eventName: String) {
     (model as? NativeTag)?.goToLPEventByName(eventName)
   }

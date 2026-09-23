@@ -130,4 +130,97 @@ final class RevJetSDKRequestDestinationTests: XCTestCase {
     XCTAssertEqual(followed?.url?.absoluteString, "https://example.com/product")
     XCTAssertNil(validator.blockedURL)
   }
+
+  func testADestinationOutsideTheWebIsHandedOverWithoutARequest() async throws {
+    // Given
+    let model = try nativeModel()
+
+    for link in ["itms-apps://apps.apple.com/app/id123", "myapp://product/42", "tel:+15550100", "mailto:a@b.c"] {
+      let url = try XCTUnwrap(URL(string: link))
+
+      // When
+      let destination = try await model.fetchRedirectURL(from: url)
+
+      // Then
+      XCTAssertEqual(destination, url, "\(link) is for the application to open")
+    }
+  }
+
+  func testASchemeThatIsNotADestinationIsRefused() async throws {
+    // Given
+    let model = try nativeModel()
+
+    for link in ["javascript:alert(1)", "file:///etc/hosts", "data:text/html,hi", "about:blank"] {
+      let url = try XCTUnwrap(URL(string: link))
+
+      // When
+      do {
+        _ = try await model.fetchRedirectURL(from: url)
+        XCTFail("\(link) should be refused")
+      } catch let error as RevJetError {
+        // Then
+        guard case .blockedDestination(let blocked) = error else {
+          return XCTFail("\(link) should be refused as a blocked destination, was \(error)")
+        }
+        XCTAssertEqual(blocked, url)
+      }
+    }
+  }
+
+  func testARedirectThatLeavesTheWebEndsTheChainThere() throws {
+    // Given
+    let validator = RedirectValidator()
+    let appStore = try XCTUnwrap(URL(string: "itms-apps://apps.apple.com/app/id123"))
+
+    // When
+    let followed = try redirect(to: appStore, with: validator)
+
+    // Then
+    XCTAssertNil(followed, "A destination outside the web is not requested")
+    XCTAssertEqual(validator.destinationOutsideTheWeb, appStore, "It is where the click leads")
+    XCTAssertNil(validator.blockedURL)
+  }
+
+  func testARedirectToASchemeThatIsNotADestinationIsRefused() throws {
+    // Given
+    let validator = RedirectValidator()
+    let script = try XCTUnwrap(URL(string: "javascript:alert(1)"))
+
+    // When
+    let followed = try redirect(to: script, with: validator)
+
+    // Then
+    XCTAssertNil(followed)
+    XCTAssertEqual(validator.blockedURL, script)
+    XCTAssertNil(validator.destinationOutsideTheWeb)
+  }
+
+  // MARK: - Helpers
+
+  private func nativeModel() throws -> NativeTag {
+    let tag = Tag(type: .native, tag: "tag355022", key: "b37", debugMode: .emulate)
+
+    return try XCTUnwrap(tag.model as? NativeTag)
+  }
+
+  /// Hands the validator a redirect from the ad server to the URL, returning the request it follows
+  private func redirect(to url: URL, with validator: RedirectValidator) throws -> URLRequest? {
+    let click = try XCTUnwrap(URL(string: "https://ads.revjet.com/click/1"))
+    let response = try XCTUnwrap(HTTPURLResponse(url: click, statusCode: 302, httpVersion: nil, headerFields: nil))
+    let redirected = expectation(description: "The redirect is answered")
+    var followed: URLRequest?
+
+    validator.urlSession(
+      URLSession.shared,
+      task: URLSession.shared.dataTask(with: click),
+      willPerformHTTPRedirection: response,
+      newRequest: URLRequest(url: url)
+    ) { request in
+      followed = request
+      redirected.fulfill()
+    }
+    wait(for: [redirected], timeout: 5)
+
+    return followed
+  }
 }

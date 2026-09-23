@@ -84,6 +84,44 @@ final class RevJetSDKSecurityTests: XCTestCase {
     )
   }
 
+  func testALinkThatIsNotADestinationIsRefused() async throws {
+    // Given
+    let webView = try await readyWebView()
+    let refused = expectation(description: "The link is refused")
+    refused.assertForOverFulfill = false
+    var reportedError: Error?
+    var clicked: URL?
+    tag?.onError = {
+      reportedError = $0
+      refused.fulfill()
+    }
+    tag?.onClick = { clicked = $0 }
+
+    // When a creative asks the SDK to open something that is never where a click leads
+    _ = try? await webView.evaluateJavaScript("(window.mraid.open('javascript:alert(1)'), 'called')")
+
+    // Then
+    await fulfillment(of: [refused], timeout: timeout)
+    XCTAssertNil(clicked, "The application should not be handed a script to run")
+    XCTAssertTrue(
+      "\(reportedError.map { "\($0)" } ?? "")".contains("blockedDestination"),
+      "The publisher should be told the destination was refused"
+    )
+  }
+
+  func testTrackingPixelsCannotReachTheLoopbackInterface() async throws {
+    // Given a campaign whose pixel points inside the device
+    let json = #"{"id": 1, "type": "ad_loaded", "pixels": ["http://127.0.0.1:\#(listener.port)/pixel"]}"#
+    let tracking = try JSONDecoder().decode(AdTracking.self, from: Data(json.utf8))
+
+    // When
+    tracking.sendPixelRequests()
+    try await Task.sleep(nanoseconds: 1_000_000_000)
+
+    // Then
+    XCTAssertTrue(listener.requests.isEmpty, "No pixel should reach the loopback interface")
+  }
+
   func testMessagesFromASubframeAreIgnored() async throws {
     // Given a public destination, so that only the frame decides the outcome
     let webView = try await readyWebView()
