@@ -3,23 +3,18 @@ import RevJetSDKSwiftUI
 //  RevJetSampleView.swift
 //  RevJetSample
 //
-//  Created by Yulian Baranetskyy on 10.02.2025.
-//
 import SwiftUI
 
 struct RevJetSampleView: View {
   @Environment(\.openURL) var openURL
 
-  // State for handling URL alerts
   @State private var showOpenURLAlert = false
   @State var url: URL? {
     didSet {
-      // Show alert when a new URL is set
       showOpenURLAlert = url != nil
     }
   }
 
-  // Tag instance with predefined options and custom options
   @StateObject var webBasedTag1 = Tag(
     type: .webBased,
     tag: "tag291317",
@@ -32,7 +27,7 @@ struct RevJetSampleView: View {
     customParameters: [:]
   )
 
-  // Another tag instance with additional custom parameters
+  // Scrolls within its view, and asks the ad server for a responsive ad
   @StateObject var webBasedTag2 = Tag(
     type: .webBased,
     tag: "tag390451",
@@ -163,13 +158,12 @@ struct RevJetSampleView: View {
           }
         }
       ) {
-        // Show the URL in the alert
         Text(self.url?.absoluteString ?? "")
       }
     }
   }
 
-  // Move these declarations outside the view builder
+  // The shape of this creative's native `data`, which is up to each creative
   struct PersonalizationData: Decodable {
     let personalization: [PersonalizationItem]
   }

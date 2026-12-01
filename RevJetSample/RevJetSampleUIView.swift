@@ -2,8 +2,6 @@
 //  RevJetSampleUIView.swift
 //  RevJetSDK
 //
-//  Created by Yulian Baranetskyy on 14.03.2025.
-//
 
 import RevJetSDK
 import SwiftUI
@@ -89,7 +87,6 @@ class RevJetSampleUIView: UIViewController, RevJetTagViewDelegate {
     horizontalStackView.spacing = 10
     horizontalStackView.translatesAutoresizingMaskIntoConstraints = false
 
-    // Logo image view
     let logoImageView = UIImageView()
     logoImageView.contentMode = .scaleAspectFit
     logoImageView.translatesAutoresizingMaskIntoConstraints = false
@@ -156,17 +153,14 @@ class RevJetSampleUIView: UIViewController, RevJetTagViewDelegate {
       preferredStyle: .alert
     )
 
-    // Open action
     let openAction = UIAlertAction(title: "Open", style: .default) { _ in
       UIApplication.shared.open(url, options: [:], completionHandler: nil)
     }
     alertController.addAction(openAction)
 
-    // Cancel action
     let cancelAction = UIAlertAction(title: "Cancel", style: .cancel) { _ in }
     alertController.addAction(cancelAction)
 
-    // Present the alert
     if let viewController = UIApplication.shared.keyWindow?.rootViewController {
       viewController.present(alertController, animated: true, completion: nil)
     }
@@ -207,7 +201,6 @@ class RevJetSampleUIView: UIViewController, RevJetTagViewDelegate {
   }
 }
 
-// Wrapper to use UIViewController in SwiftUI Preview
 struct RevJetSampleUIKitVCWrapper: UIViewControllerRepresentable {
   func makeUIViewController(context: Context) -> RevJetSampleUIView {
     return RevJetSampleUIView()

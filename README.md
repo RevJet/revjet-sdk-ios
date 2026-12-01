@@ -39,6 +39,16 @@ Add the following to your `Package.swift`:
 .package(url: "https://github.com/RevJet/revjet-sdk-ios.git", from: "2.1.0")
 ```
 
+In Xcode, choose **File › Add Package Dependencies…**, enter the same URL, and add `RevJetSDK`,
+`RevJetSDKSwiftUI`, or both to your app target.
+
+### Privacy Manifest
+
+The SDK ships a `PrivacyInfo.xcprivacy`, which Xcode merges into your app's privacy report. It
+declares tracking and the data the SDK sends with ad requests: the advertising identifier (only
+when the user allowed tracking), ad interactions such as impressions and taps, and no
+required-reason APIs. Add these to your app's own App Store privacy answers.
+
 ## Products
 
 RevJetSDK provides two separate products:

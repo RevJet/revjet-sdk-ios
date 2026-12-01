@@ -22,7 +22,8 @@ let package = Package(
     // Main target, UIKit-based tag
     .target(
       name: "RevJetSDK",
-      path: "Sources/RevJetSDK"
+      path: "Sources/RevJetSDK",
+      resources: [.copy("PrivacyInfo.xcprivacy")]
     ),
 
     // SwiftUI target (depends on UIKit)

@@ -2,8 +2,6 @@
 //  RevJetSampleApp.swift
 //  RevJetSample
 //
-//  Created by Yulian Baranetskyy on 10.02.2025.
-//
 
 import AppTrackingTransparency
 import RevJetSDK
