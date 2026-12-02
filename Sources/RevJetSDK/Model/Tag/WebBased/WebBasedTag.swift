@@ -119,8 +119,9 @@ final package class WebBasedTag: TagProtocol, TagEventful {
     webView.allowsLinkPreview = false
     webView.scrollView.isScrollEnabled = isScrollEnabled
 
+    // Open to Safari's Web Inspector only while debugging, never in a shipped app by default
     if #available(iOS 16.4, *) {
-      webView.isInspectable = true
+      webView.isInspectable = RevJetSDK.debugEnabled
     }
 
     return webView

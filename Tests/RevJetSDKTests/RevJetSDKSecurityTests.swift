@@ -59,6 +59,24 @@ final class RevJetSDKSecurityTests: XCTestCase {
 
   // MARK: - Tests
 
+  func testAdWebViewIsNotInspectableByDefault() throws {
+    guard #available(iOS 16.4, *) else { throw XCTSkip("isInspectable is iOS 16.4+") }
+
+    let tag = Tag(type: .webBased, tag: "tag390451", key: "7c2")
+    XCTAssertFalse(try XCTUnwrap(tag.model as? WebBasedTag).webView.isInspectable)
+  }
+
+  func testAdWebViewIsInspectableWhileDebugging() throws {
+    guard #available(iOS 16.4, *) else { throw XCTSkip("isInspectable is iOS 16.4+") }
+
+    RevJetSDK.setDebugEnabled(true)
+    defer { RevJetSDK.setDebugEnabled(false) }
+
+    let tag = Tag(type: .webBased, tag: "tag390451", key: "7c2")
+    XCTAssertTrue(try XCTUnwrap(tag.model as? WebBasedTag).webView.isInspectable)
+  }
+
+
   func testCreativeCannotReachTheLoopbackInterface() async throws {
     // Given
     let webView = try await readyWebView()

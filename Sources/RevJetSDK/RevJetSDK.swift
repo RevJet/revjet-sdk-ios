@@ -5,7 +5,7 @@ import AppTrackingTransparency
 public struct RevJetSDK {
 
   /// The SDK version.
-  public static let version = "2.1.0"
+  public static let version = "2.1.1"
 
   /// The name the SDK reports to the ad server.
   package static let name = "RevJetSDK"
@@ -50,7 +50,8 @@ public struct RevJetSDK {
     )
   }
 
-  /// Prints what the SDK does to the console, for development.
+  /// Prints what the SDK does to the console, and lets Safari's Web Inspector attach to web-based
+  /// ads created afterwards, for development.
   public static func setDebugEnabled(_ enabled: Bool) {
     debugEnabled = enabled
   }

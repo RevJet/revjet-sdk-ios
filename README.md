@@ -36,7 +36,7 @@ import RevJetSDKSwiftUI  // For SwiftUI
 Add the following to your `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/RevJet/revjet-sdk-ios.git", from: "2.1.0")
+.package(url: "https://github.com/RevJet/revjet-sdk-ios.git", from: "2.1.1")
 ```
 
 In Xcode, choose **File › Add Package Dependencies…**, enter the same URL, and add `RevJetSDK`,
@@ -70,7 +70,7 @@ RevJetSDK provides two separate products:
 - **Properties**:
   - `static let version: String`: The SDK version (read-only).
 - **Methods**:
-  - `static func setDebugEnabled(_ enabled: Bool)`: Enables or disables debug console output.
+  - `static func setDebugEnabled(_ enabled: Bool)`: Enables or disables debug console output, and Safari Web Inspector access to web-based ads created afterwards.
   - `static func setCOPPACompliance(enabled: Bool)`: Configures COPPA compliance mode for child-directed apps.
   - `static func registerFriendlyObstruction(_ view: UIView)`: Declares a view that is expected to overlay ads.
   - `static func unregisterFriendlyObstruction(_ view: UIView)`: Stops treating a view as a friendly obstruction.
